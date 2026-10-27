@@ -1,0 +1,102 @@
+"""Пользователи, подписки, лимиты и цены."""
+import math
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import db
+from .config import ADMIN_IDS
+
+DAY = 86400
+TZ = ZoneInfo("Europe/Moscow")
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def fmt_date(ts: int) -> str:
+    return datetime.fromtimestamp(ts, TZ).strftime("%d.%m.%Y %H:%M")
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
+
+
+def get_user(user_id: int) -> dict | None:
+    return db.q1("SELECT * FROM users WHERE id=?", user_id)
+
+
+def ensure_user(tg: dict) -> dict:
+    """Создаёт пользователя при первом входе и выдаёт пробный период."""
+    user = get_user(tg["id"])
+    if user:
+        db.ex("UPDATE users SET username=?, first_name=? WHERE id=?",
+              tg.get("username") or "", tg.get("first_name") or "", tg["id"])
+        return get_user(tg["id"])
+    days = int(db.get_setting("trial_days") or 0)
+    replies = int(db.get_setting("trial_replies") or 0) if days else 0
+    db.ex("INSERT INTO users(id, username, first_name, created_at, plan, expires_at, replies_left) "
+          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+          tg["id"], tg.get("username") or "", tg.get("first_name") or "", now(),
+          "Пробный" if days else "", now() + days * DAY if days else 0, replies)
+    return get_user(tg["id"])
+
+
+def sub_active(user: dict | None) -> bool:
+    if not user or user["is_banned"]:
+        return False
+    if is_admin(user["id"]):
+        return True
+    return user["expires_at"] > now() and user["replies_left"] > 0
+
+
+def max_accounts(user: dict) -> int:
+    return 1000 if is_admin(user["id"]) else user["slots"]
+
+
+def used_accounts(user_id: int) -> int:
+    return db.q1("SELECT COUNT(*) AS n FROM accounts WHERE user_id=? AND session!=''", user_id)["n"]
+
+
+def spend_reply(user_id: int) -> None:
+    if not is_admin(user_id):
+        db.ex("UPDATE users SET replies_left=replies_left-1 WHERE id=? AND replies_left>0", user_id)
+
+
+def plan_price(plan: dict, slots: int) -> float:
+    extra = (slots - 1) * float(db.get_setting("slot_price")) * plan["days"] / 30
+    return round(plan["price"] + extra, 2)
+
+
+def slot_offer(user: dict) -> tuple[float, int]:
+    """Доп. аккаунт до конца текущего тарифа: цена и сколько ответов он добавит."""
+    days_left = max(0, user["expires_at"] - now()) / DAY
+    amount = max(0.5, math.ceil(float(db.get_setting("slot_price")) * days_left / 30 * 100) / 100)
+    replies = int(int(db.get_setting("slot_replies_30d")) * days_left / 30)
+    return amount, replies
+
+
+def apply_invoice(inv: dict) -> None:
+    user = get_user(inv["user_id"])
+    t = now()
+    if inv["kind"] == "plan":
+        active = user["expires_at"] > t
+        expires = max(t, user["expires_at"]) + inv["days"] * DAY
+        replies = (user["replies_left"] if active else 0) + inv["replies"] * inv["slots"]
+        slots = max(inv["slots"], user["slots"]) if active else inv["slots"]
+        db.ex("UPDATE users SET plan=?, expires_at=?, replies_left=?, slots=?, reminded=0 WHERE id=?",
+              inv["title"], expires, replies, slots, user["id"])
+    elif inv["kind"] == "slot":
+        db.ex("UPDATE users SET slots=slots+1, replies_left=replies_left+? WHERE id=?", inv["replies"], user["id"])
+
+
+def user_view(user: dict) -> dict:
+    admin = is_admin(user["id"])
+    return {
+        "id": user["id"], "first_name": user["first_name"], "username": user["username"],
+        "plan": "Разработчик" if admin else user["plan"], "expires_at": user["expires_at"],
+        "slots": max_accounts(user), "used": used_accounts(user["id"]),
+        "replies_left": None if admin else user["replies_left"],
+        "is_admin": admin, "active": sub_active(user), "is_banned": bool(user["is_banned"]),
+    }

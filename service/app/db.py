@@ -1,0 +1,123 @@
+"""SQLite: пользователи, аккаунты, тарифы, счета, настройки."""
+import sqlite3
+
+from .config import DATA
+
+conn = sqlite3.connect(DATA / "kinderheim.db", check_same_thread=False, isolation_level=None)
+conn.row_factory = sqlite3.Row
+conn.execute("PRAGMA journal_mode=WAL")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, created_at INTEGER,
+  is_banned INTEGER DEFAULT 0, plan TEXT DEFAULT '', expires_at INTEGER DEFAULT 0,
+  slots INTEGER DEFAULT 1, replies_left INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS accounts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tg_id INTEGER UNIQUE, title TEXT,
+  session TEXT DEFAULT '', enabled INTEGER DEFAULT 1, persona TEXT DEFAULT '', persona_name TEXT DEFAULT '',
+  main_username TEXT DEFAULT '', settings TEXT DEFAULT '{}', proxy TEXT DEFAULT '',
+  status TEXT DEFAULT '', created_at INTEGER);
+CREATE TABLE IF NOT EXISTS chats(
+  account_id INTEGER, chat_id INTEGER, status TEXT, PRIMARY KEY(account_id, chat_id));
+CREATE TABLE IF NOT EXISTS plans(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, days INTEGER, price REAL, replies INTEGER,
+  sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS invoices(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, provider TEXT, ext_id TEXT, kind TEXT,
+  title TEXT, days INTEGER DEFAULT 0, replies INTEGER DEFAULT 0, slots INTEGER DEFAULT 1,
+  amount REAL, link TEXT, status TEXT DEFAULT 'active', created_at INTEGER);
+CREATE TABLE IF NOT EXISTS leads(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, user_id INTEGER, client TEXT,
+  summary TEXT, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+# Всё это меняется в админке приложения
+DEFAULT_SETTINGS = {
+    "app_name": "Kinderheim AI",
+    "app_tagline": "ИИ-менеджер, который общается с клиентами в Telegram вместо вас",
+    "app_description": (
+        "Подключите свой Telegram-аккаунт, опишите личность и манеру общения — нейросеть будет отвечать "
+        "клиентам как живой менеджер, выяснять, что им нужно, и передавать готовых клиентов вам."
+    ),
+    "support": "",
+    "logo": "",
+    "bot_name": "Kinderheim AI",
+    "bot_short_description": "ИИ-менеджер для вашего Telegram: общается с клиентами вместо вас 24/7",
+    "bot_description": (
+        "Kinderheim AI подключает нейросеть к вашему Telegram-аккаунту. Она отвечает клиентам по вашему "
+        "сценарию, как живой человек, и передаёт готовых клиентов на ваш основной аккаунт."
+    ),
+    "welcome_text": (
+        "Привет! Это Kinderheim AI 🤖\n\n"
+        "Подключаю нейросеть к вашему Telegram-аккаунту: она общается с клиентами по вашему сценарию "
+        "и передаёт вам готовых клиентов.\n\nОткрывайте приложение 👇"
+    ),
+    "slot_price": "3",
+    "slot_replies_30d": "8000",
+    "trial_days": "1",
+    "trial_replies": "50",
+    "pay_help": (
+        "Оплата проходит через @CryptoBot или @xRocket в USDT.\n"
+        "Нет криптовалюты? Откройте бота → раздел P2P / Купить → купите USDT за рубли с карты РФ, "
+        "затем вернитесь и оплатите счёт. Это занимает пару минут."
+    ),
+    "terms": (
+        "Сервис подключает нейросеть к вашему Telegram-аккаунту по вашему согласию. Доступ к аккаунту "
+        "хранится в зашифрованном виде и используется только для ответов на входящие сообщения. "
+        "Запрещено использовать сервис для рассылок, спама и обмана. Telegram может ограничить аккаунт "
+        "за автоматизацию — вы используете сервис на свой риск. Отключить доступ можно в любой момент: "
+        "удалите аккаунт в приложении или завершите сеанс в настройках Telegram → Устройства."
+    ),
+}
+
+DEFAULT_PLANS = [
+    ("1 день", 1, 1.5, 300),
+    ("7 дней", 7, 9, 2000),
+    ("15 дней", 15, 18, 4000),
+    ("30 дней", 30, 35, 8000),
+    ("90 дней", 90, 90, 24000),
+    ("1 год", 365, 299, 100000),
+]
+
+
+def init() -> None:
+    conn.executescript(SCHEMA)
+    for key, value in DEFAULT_SETTINGS.items():
+        conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (key, value))
+    if not q1("SELECT id FROM plans LIMIT 1"):
+        for sort, (title, days, price, replies) in enumerate(DEFAULT_PLANS):
+            ex("INSERT INTO plans(title, days, price, replies, sort) VALUES (?, ?, ?, ?, ?)",
+               title, days, price, replies, sort)
+
+
+def q(sql: str, *args) -> list[dict]:
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def q1(sql: str, *args) -> dict | None:
+    row = conn.execute(sql, args).fetchone()
+    return dict(row) if row else None
+
+
+def ex(sql: str, *args) -> sqlite3.Cursor:
+    return conn.execute(sql, args)
+
+
+def update(table: str, row_id: int, fields: dict) -> None:
+    if fields:
+        sets = ", ".join(f"{k}=?" for k in fields)
+        conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", (*fields.values(), row_id))
+
+
+def all_settings() -> dict:
+    return {r["key"]: r["value"] for r in q("SELECT key, value FROM settings")}
+
+
+def get_setting(key: str) -> str:
+    row = q1("SELECT value FROM settings WHERE key=?", key)
+    return row["value"] if row else DEFAULT_SETTINGS.get(key, "")
+
+
+def set_setting(key: str, value: str) -> None:
+    ex("INSERT OR REPLACE INTO settings VALUES (?, ?)", key, value)

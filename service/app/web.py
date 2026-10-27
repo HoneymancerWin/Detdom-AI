@@ -1,0 +1,345 @@
+"""API веб-приложения (Telegram Mini App) и раздача его файлов."""
+import json
+import time
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import bot, db, login, payments, services
+from .config import BASE, UPLOADS
+from .runner import PERSONA_TEMPLATE, manager, parse_proxy
+from .security import check_init_data
+
+app = FastAPI(title="Kinderheim AI", docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC_SETTINGS = ["app_name", "app_tagline", "app_description", "support", "logo", "slot_price",
+                   "slot_replies_30d", "pay_help", "terms"]
+
+
+async def current_user(request: Request) -> dict:
+    auth = request.headers.get("Authorization", "")
+    tg_user = check_init_data(auth[4:]) if auth.startswith("tma ") else None
+    if not tg_user:
+        raise HTTPException(401, "Откройте приложение через бота в Telegram")
+    user = services.ensure_user(tg_user)
+    if user["is_banned"]:
+        raise HTTPException(403, "Доступ заблокирован")
+    return user
+
+
+async def current_admin(user: dict = Depends(current_user)) -> dict:
+    if not services.is_admin(user["id"]):
+        raise HTTPException(403, "Только для администратора")
+    return user
+
+
+def account_view(acc: dict) -> dict:
+    view = {k: v for k, v in acc.items() if k != "session"}
+    view["settings"] = json.loads(acc["settings"] or "{}")
+    view["connected"] = bool(acc["session"])
+    view["running"] = manager.is_running(acc["id"])
+    view["enabled"] = bool(acc["enabled"])
+    return view
+
+
+def own_account(account_id: int, user: dict) -> dict:
+    acc = db.q1("SELECT * FROM accounts WHERE id=? AND user_id=?", account_id, user["id"])
+    if not acc:
+        raise HTTPException(404, "Аккаунт не найден")
+    return acc
+
+
+@app.get("/api/me")
+async def me(user: dict = Depends(current_user)):
+    s = db.all_settings()
+    return {
+        "user": services.user_view(user),
+        "settings": {k: s.get(k, "") for k in PUBLIC_SETTINGS},
+        "plans": db.q("SELECT * FROM plans WHERE active=1 ORDER BY sort, days"),
+        "accounts": [account_view(a) for a in db.q("SELECT * FROM accounts WHERE user_id=? ORDER BY id", user["id"])],
+        "providers": payments.available(),
+        "slot_offer": services.slot_offer(user) if user["expires_at"] > services.now() else None,
+        "persona_template": PERSONA_TEMPLATE,
+    }
+
+
+# ---------- подключение аккаунта ----------
+
+def _can_add(user: dict) -> None:
+    if not services.sub_active(user):
+        raise HTTPException(402, "Нужен активный тариф")
+
+
+async def _login_call(coro):
+    try:
+        return await coro
+    except login.LoginError as e:
+        raise HTTPException(400, str(e))
+
+
+class PhoneIn(BaseModel):
+    phone: str
+
+
+class CodeIn(BaseModel):
+    code: str
+
+
+class PasswordIn(BaseModel):
+    password: str
+
+
+@app.post("/api/login/phone")
+async def login_phone(body: PhoneIn, user: dict = Depends(current_user)):
+    _can_add(user)
+    await _login_call(login.start_phone(user["id"], body.phone))
+    return {"ok": True}
+
+
+@app.post("/api/login/code")
+async def login_code(body: CodeIn, user: dict = Depends(current_user)):
+    return await _login_call(login.submit_code(user["id"], body.code))
+
+
+@app.post("/api/login/password")
+async def login_password(body: PasswordIn, user: dict = Depends(current_user)):
+    return await _login_call(login.submit_password(user["id"], body.password))
+
+
+@app.post("/api/login/qr")
+async def login_qr(user: dict = Depends(current_user)):
+    _can_add(user)
+    return {"url": await _login_call(login.start_qr(user["id"]))}
+
+
+@app.get("/api/login/qr")
+async def login_qr_status(user: dict = Depends(current_user)):
+    return login.qr_status(user["id"])
+
+
+@app.post("/api/login/cancel")
+async def login_cancel(user: dict = Depends(current_user)):
+    await login.cancel(user["id"])
+    return {"ok": True}
+
+
+# ---------- настройки аккаунта ----------
+
+class AccountIn(BaseModel):
+    persona: str | None = None
+    persona_name: str | None = None
+    main_username: str | None = None
+    enabled: bool | None = None
+    proxy: str | None = None
+    settings: dict | None = None
+
+
+def clean_settings(raw: dict) -> dict:
+    out = {}
+    hours = raw.get("working_hours")
+    if isinstance(hours, list) and len(hours) == 2:
+        out["working_hours"] = [min(max(int(hours[0]), 0), 23), min(max(int(hours[1]), 1), 24)]
+    if raw.get("timezone"):
+        try:
+            ZoneInfo(raw["timezone"])
+            out["timezone"] = raw["timezone"]
+        except Exception:
+            raise HTTPException(400, "Неизвестный часовой пояс")
+    for key in ("reply_to_contacts", "pause_on_manual"):
+        if key in raw:
+            out[key] = bool(raw[key])
+    return out
+
+
+@app.patch("/api/accounts/{account_id}")
+async def update_account(account_id: int, body: AccountIn, user: dict = Depends(current_user)):
+    acc = own_account(account_id, user)
+    fields = body.model_dump(exclude_none=True)
+    if len(fields.get("persona", "")) > 30000:
+        raise HTTPException(400, "Промт слишком длинный (максимум 30 000 символов)")
+    if "main_username" in fields:
+        name = fields["main_username"].strip().replace("https://t.me/", "").lstrip("@")
+        fields["main_username"] = f"@{name}" if name else ""
+    if "proxy" in fields:
+        fields["proxy"] = fields["proxy"].strip()
+        try:
+            parse_proxy(fields["proxy"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    if "settings" in fields:
+        current = json.loads(acc["settings"] or "{}")
+        fields["settings"] = json.dumps({**current, **clean_settings(fields["settings"])})
+    if "enabled" in fields:
+        fields["enabled"] = int(fields["enabled"])
+    db.update("accounts", account_id, fields)
+    manager.kick()
+    return account_view(own_account(account_id, user))
+
+
+@app.delete("/api/accounts/{account_id}")
+async def delete_account(account_id: int, user: dict = Depends(current_user)):
+    acc = own_account(account_id, user)
+    if acc["session"]:
+        await manager.remove(acc)
+    db.ex("DELETE FROM accounts WHERE id=?", account_id)
+    db.ex("DELETE FROM chats WHERE account_id=?", account_id)
+    return {"ok": True}
+
+
+# ---------- оплата ----------
+
+class BuyIn(BaseModel):
+    plan_id: int
+    slots: int = 1
+    provider: str
+
+
+class SlotIn(BaseModel):
+    provider: str
+
+
+async def _invoice(user: dict, provider: str, **kwargs) -> dict:
+    try:
+        return {"link": await payments.create_invoice(user["id"], provider, **kwargs)}
+    except payments.PaymentError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/buy")
+async def buy(body: BuyIn, user: dict = Depends(current_user)):
+    plan = db.q1("SELECT * FROM plans WHERE id=? AND active=1", body.plan_id)
+    if not plan:
+        raise HTTPException(404, "Тариф не найден")
+    slots = min(max(body.slots, 1), 20)
+    amount = services.plan_price(plan, slots)
+    name = db.get_setting("app_name")
+    return await _invoice(user, body.provider, kind="plan", title=plan["title"], days=plan["days"],
+                          replies=plan["replies"], slots=slots, amount=amount,
+                          description=f"{name}: тариф «{plan['title']}», аккаунтов: {slots}")
+
+
+@app.post("/api/buy_slot")
+async def buy_slot(body: SlotIn, user: dict = Depends(current_user)):
+    if user["expires_at"] <= services.now():
+        raise HTTPException(400, "Сначала оформите тариф")
+    amount, replies = services.slot_offer(user)
+    name = db.get_setting("app_name")
+    return await _invoice(user, body.provider, kind="slot", title="Доп. аккаунт", days=0, replies=replies,
+                          slots=1, amount=amount, description=f"{name}: дополнительный аккаунт до конца тарифа")
+
+
+# ---------- админка ----------
+
+class PlanIn(BaseModel):
+    id: int | None = None
+    title: str
+    days: int
+    price: float
+    replies: int
+    active: bool = True
+
+
+class UserEditIn(BaseModel):
+    add_days: int = 0
+    add_replies: int = 0
+    slots: int | None = None
+    is_banned: bool | None = None
+
+
+@app.get("/api/admin/data")
+async def admin_data(_: dict = Depends(current_admin)):
+    t = services.now()
+    paid = lambda since: db.q1("SELECT COALESCE(SUM(amount), 0) AS s FROM invoices WHERE status='paid' "
+                               "AND created_at>?", since)["s"]
+    stats = {
+        "users": db.q1("SELECT COUNT(*) AS n FROM users")["n"],
+        "paying": db.q1("SELECT COUNT(*) AS n FROM users WHERE expires_at>? AND plan!='Пробный'", t)["n"],
+        "accounts": db.q1("SELECT COUNT(*) AS n FROM accounts WHERE session!=''")["n"],
+        "running": len(manager.runners),
+        "leads_24h": db.q1("SELECT COUNT(*) AS n FROM leads WHERE created_at>?", t - 86400)["n"],
+        "revenue_30d": round(paid(t - 30 * 86400), 2),
+        "revenue_total": round(paid(0), 2),
+    }
+    return {"settings": db.all_settings(), "plans": db.q("SELECT * FROM plans ORDER BY sort, days"), "stats": stats}
+
+
+@app.put("/api/admin/settings")
+async def admin_settings(body: dict[str, str], _: dict = Depends(current_admin)):
+    for key, value in body.items():
+        if key in db.DEFAULT_SETTINGS and key != "logo":
+            db.set_setting(key, value)
+    return {"ok": True}
+
+
+@app.put("/api/admin/plans")
+async def admin_plans(body: list[PlanIn], _: dict = Depends(current_admin)):
+    keep = []
+    for sort, p in enumerate(body):
+        values = (p.title.strip(), max(p.days, 1), max(p.price, 0.1), max(p.replies, 1), sort, int(p.active))
+        if p.id and db.q1("SELECT id FROM plans WHERE id=?", p.id):
+            db.ex("UPDATE plans SET title=?, days=?, price=?, replies=?, sort=?, active=? WHERE id=?", *values, p.id)
+            keep.append(p.id)
+        else:
+            keep.append(db.ex("INSERT INTO plans(title, days, price, replies, sort, active) VALUES (?, ?, ?, ?, ?, ?)",
+                              *values).lastrowid)
+    db.ex(f"DELETE FROM plans WHERE id NOT IN ({','.join('?' * len(keep)) or 'NULL'})", *keep)
+    return {"ok": True}
+
+
+@app.post("/api/admin/logo")
+async def admin_logo(file: UploadFile = File(...), _: dict = Depends(current_admin)):
+    ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}.get(file.content_type)
+    if not ext:
+        raise HTTPException(400, "Нужна картинка PNG, JPG или WEBP")
+    data = await file.read()
+    if len(data) > 3 * 1024 * 1024:
+        raise HTTPException(400, "Картинка больше 3 МБ")
+    for old in UPLOADS.glob("logo_*"):
+        old.unlink()
+    name = f"logo_{int(time.time())}.{ext}"
+    (UPLOADS / name).write_bytes(data)
+    db.set_setting("logo", f"/uploads/{name}")
+    return {"logo": f"/uploads/{name}"}
+
+
+@app.post("/api/admin/apply_bot")
+async def admin_apply_bot(_: dict = Depends(current_admin)):
+    try:
+        await bot.apply_profile()
+    except Exception as e:
+        raise HTTPException(400, f"Telegram не принял изменения: {e}")
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+async def admin_users(search: str = "", _: dict = Depends(current_admin)):
+    like = f"%{search.strip().lstrip('@')}%"
+    rows = db.q("SELECT * FROM users WHERE CAST(id AS TEXT) LIKE ? OR username LIKE ? OR first_name LIKE ? "
+                "ORDER BY created_at DESC LIMIT 100", like, like, like)
+    return [services.user_view(u) for u in rows]
+
+
+@app.post("/api/admin/users/{user_id}")
+async def admin_edit_user(user_id: int, body: UserEditIn, _: dict = Depends(current_admin)):
+    user = services.get_user(user_id)
+    if not user:
+        raise HTTPException(404, "Пользователь не найден")
+    t = services.now()
+    if body.add_days:
+        expires = max(t, user["expires_at"]) + body.add_days * services.DAY
+        db.ex("UPDATE users SET expires_at=?, plan=CASE WHEN plan='' THEN 'Выдан вручную' ELSE plan END WHERE id=?",
+              expires, user_id)
+    if body.add_replies:
+        db.ex("UPDATE users SET replies_left=MAX(0, replies_left+?) WHERE id=?", body.add_replies, user_id)
+    if body.slots is not None:
+        db.ex("UPDATE users SET slots=? WHERE id=?", max(body.slots, 1), user_id)
+    if body.is_banned is not None:
+        db.ex("UPDATE users SET is_banned=? WHERE id=?", int(body.is_banned), user_id)
+    manager.kick()
+    return services.user_view(services.get_user(user_id))
+
+
+app.mount("/uploads", StaticFiles(directory=UPLOADS), name="uploads")
+app.mount("/", StaticFiles(directory=BASE / "webapp", html=True), name="webapp")

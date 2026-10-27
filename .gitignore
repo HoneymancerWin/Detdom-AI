@@ -4,3 +4,4 @@ sessions/
 state.db
 __pycache__/
 venv/
+service/data/
