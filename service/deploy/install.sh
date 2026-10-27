@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Установка Kinderheim AI на Ubuntu/Debian. Запуск: bash /opt/kinderheim/service/deploy/install.sh
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 
 SERVICE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$SERVICE_DIR/.env"
