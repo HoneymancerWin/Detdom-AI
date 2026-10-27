@@ -31,7 +31,17 @@ else
   ADMIN_IDS=$(ask "Ваш Telegram ID (цифры, от @userinfobot)")
   API_ID=$(ask "api_id с my.telegram.org")
   API_HASH=$(ask "api_hash с my.telegram.org")
-  LLM_API_KEY=$(ask "Ключ OpenRouter (sk-or-...)")
+  echo "Нейросеть: 1 — бесплатная Hermes прямо на этом сервере, 2 — по API-ключу (OpenRouter и т.п.)"
+  LLM_CHOICE=$(ask "Введите 1 или 2")
+  if [ "$LLM_CHOICE" = "2" ]; then
+    LLM_API_KEY=$(ask "API-ключ нейросети")
+    LLM_BASE_URL=$(ask "Адрес API (для OpenRouter: https://openrouter.ai/api/v1)")
+    LLM_MODEL=$(ask "Модель (для OpenRouter: nousresearch/hermes-4-70b)")
+  else
+    LLM_API_KEY=ollama
+    LLM_BASE_URL=http://127.0.0.1:11434/v1
+    LLM_MODEL=hermes3:3b
+  fi
   read -r -p "Токен Crypto Pay от @CryptoBot (Enter — пропустить): " CRYPTOBOT_TOKEN
   read -r -p "Токен Rocket Pay от @xrocket (Enter — пропустить): " XROCKET_TOKEN
   SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
@@ -41,8 +51,8 @@ ADMIN_IDS=$ADMIN_IDS
 API_ID=$API_ID
 API_HASH=$API_HASH
 LLM_API_KEY=$LLM_API_KEY
-LLM_BASE_URL=https://openrouter.ai/api/v1
-LLM_MODEL=nousresearch/hermes-4-70b
+LLM_BASE_URL=$LLM_BASE_URL
+LLM_MODEL=$LLM_MODEL
 WEBAPP_URL=https://$DOMAIN
 # НЕ МЕНЯТЬ после запуска: им зашифрованы аккаунты пользователей
 SECRET_KEY=$SECRET_KEY
@@ -56,6 +66,29 @@ EOF
   echo "Настройки сохранены в $ENV_FILE"
 fi
 DOMAIN=$(grep '^WEBAPP_URL=' "$ENV_FILE" | sed 's#^WEBAPP_URL=https://##; s#/$##')
+
+if grep -q '^LLM_BASE_URL=http://127.0.0.1:11434' "$ENV_FILE"; then
+  LLM_MODEL=$(grep '^LLM_MODEL=' "$ENV_FILE" | cut -d= -f2-)
+  echo "=== Нейросеть на сервере: $LLM_MODEL ==="
+  if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then
+    echo "Добавляю 4 ГБ запасной памяти (swap)"
+    fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
+  if ! command -v ollama >/dev/null; then
+    apt-get install -y -q zstd
+    curl -fsSL https://ollama.com/install.sh | sh
+  fi
+  mkdir -p /etc/systemd/system/ollama.service.d
+  printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=8192"\nEnvironment="OLLAMA_KEEP_ALIVE=-1"\n' \
+    > /etc/systemd/system/ollama.service.d/override.conf
+  systemctl daemon-reload
+  systemctl enable ollama >/dev/null 2>&1
+  systemctl restart ollama
+  sleep 5
+  echo "Скачиваю модель $LLM_MODEL (около 2 ГБ, несколько минут)"
+  ollama pull "$LLM_MODEL"
+fi
 
 echo "=== 3/5 Устанавливаю библиотеки Python (пара минут) ==="
 python3 -m venv "$SERVICE_DIR/venv"
