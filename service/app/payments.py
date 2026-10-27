@@ -25,10 +25,10 @@ class CryptoBot:
 
     async def create(self, amount: float, description: str, payload: str) -> tuple[str, str]:
         async with httpx.AsyncClient(timeout=20) as c:
-            r = (await c.post(f"{self.base}/createInvoice", headers=self.headers, json={
+            r = _json(await c.post(f"{self.base}/createInvoice", headers=self.headers, json={
                 "currency_type": "fiat", "fiat": "USD", "amount": f"{amount:.2f}",
                 "description": description[:1024], "payload": payload, "expires_in": INVOICE_TTL,
-            })).json()
+            }), "CryptoBot")
         if not r.get("ok"):
             raise PaymentError(f"CryptoBot: {r.get('error')}")
         res = r["result"]
@@ -41,6 +41,18 @@ class CryptoBot:
         return {str(i["invoice_id"]): i["status"] for i in r.get("result", {}).get("items", [])}
 
 
+def _json(r: httpx.Response, name: str) -> dict:
+    """Ответ платёжки как dict; если пришло не то — понятная ошибка с кодом и текстом ответа."""
+    try:
+        data = r.json()
+    except ValueError:
+        log.warning("%s ответил %s: %s", name, r.status_code, r.text[:500])
+        raise PaymentError(f"{name}: ошибка {r.status_code}. Проверьте токен в .env")
+    if r.status_code >= 400:
+        log.warning("%s ответил %s: %s", name, r.status_code, r.text[:500])
+    return data
+
+
 class XRocket:
     title = "xRocket"
     base = "https://pay.xrocket.tg"
@@ -50,19 +62,19 @@ class XRocket:
 
     async def create(self, amount: float, description: str, payload: str) -> tuple[str, str]:
         async with httpx.AsyncClient(timeout=20) as c:
-            r = (await c.post(f"{self.base}/tg-invoices", headers=self.headers, json={
+            r = _json(await c.post(f"{self.base}/tg-invoices", headers=self.headers, json={
                 "amount": round(amount, 2), "currency": "USDT", "numPayments": 1,
                 "description": description[:1000], "payload": payload, "expiredIn": INVOICE_TTL,
-            })).json()
+            }), "xRocket")
         if not r.get("success"):
-            raise PaymentError(f"xRocket: {r.get('message') or r.get('errors')}")
+            raise PaymentError(f"xRocket: {r.get('message') or r.get('errors') or r}"[:300])
         return str(r["data"]["id"]), r["data"]["link"]
 
     async def statuses(self, ids: list[str]) -> dict[str, str]:
         out = {}
         async with httpx.AsyncClient(timeout=20) as c:
             for i in ids:
-                r = (await c.get(f"{self.base}/tg-invoices/{i}", headers=self.headers)).json()
+                r = _json(await c.get(f"{self.base}/tg-invoices/{i}", headers=self.headers), "xRocket")
                 if r.get("success"):
                     out[i] = r["data"]["status"]
         return out
