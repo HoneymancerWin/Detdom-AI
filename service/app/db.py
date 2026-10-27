@@ -94,6 +94,10 @@ def init() -> None:
     old = q1("SELECT value FROM settings WHERE key='terms'")
     if old and old["value"].startswith(OLD_TERMS_PREFIX):
         set_setting("terms", DEFAULT_SETTINGS["terms"])
+    for key in ("terms", "privacy"):  # нетронутые тексты с [ФИО ...] — на версию с контактом поддержки
+        row = q1("SELECT value FROM settings WHERE key=?", key)
+        if row and "[ФИО или наименование]" in row["value"]:
+            set_setting(key, DEFAULT_SETTINGS[key])
     for key, value in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (key, value))
     if not q1("SELECT id FROM plans LIMIT 1"):

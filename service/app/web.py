@@ -90,8 +90,10 @@ async def accept(user: dict = Depends(current_user)):
 @app.get("/privacy", response_class=HTMLResponse)
 async def legal_page(request: Request):
     key = request.url.path.strip("/")
+    support = db.get_setting("support").strip() or "в Telegram-боте сервиса"
+    text = db.get_setting(key).replace("{SUPPORT}", support)
     return LEGAL_PAGE.format(title=LEGAL_PAGES[key], app=html.escape(db.get_setting("app_name")),
-                             text=html.escape(db.get_setting(key)))
+                             text=html.escape(text))
 
 
 # ---------- подключение аккаунта ----------
