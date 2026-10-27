@@ -2,6 +2,7 @@
 # Установка Kinderheim AI на Ubuntu/Debian. Запуск: bash /opt/kinderheim/service/deploy/install.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+trap 'echo; echo "❌ Установка остановилась на строке $LINENO, команда: $BASH_COMMAND"; df -h / | tail -1' ERR
 
 SERVICE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$SERVICE_DIR/.env"
@@ -71,10 +72,15 @@ DOMAIN=$(grep '^WEBAPP_URL=' "$ENV_FILE" | sed 's#^WEBAPP_URL=https://##; s#/$##
 if grep -q '^LLM_BASE_URL=http://127.0.0.1:11434' "$ENV_FILE"; then
   LLM_MODEL=$(grep '^LLM_MODEL=' "$ENV_FILE" | cut -d= -f2-)
   echo "=== Нейросеть на сервере: $LLM_MODEL ==="
-  if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then
+  if [ -z "$(swapon --show 2>/dev/null || true)" ]; then
     echo "Добавляю 4 ГБ запасной памяти (swap)"
-    fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
-    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    rm -f /swapfile
+    if fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile; then
+      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    else
+      echo "⚠️ Не удалось добавить swap — продолжаю без него"
+      rm -f /swapfile
+    fi
   fi
   if ! command -v ollama >/dev/null; then
     apt-get install -y -q zstd
