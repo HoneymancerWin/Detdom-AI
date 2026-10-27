@@ -1,0 +1,38 @@
+# Получить на https://my.telegram.org -> API development tools (один на все аккаунты)
+api_id: 1234567
+api_hash: "0123456789abcdef0123456789abcdef"
+
+llm:
+  # OpenRouter: модели Hermes 4 от Nous Research. Можно поставить любой OpenAI-совместимый адрес
+  # (Nous Portal, свой сервер vLLM/Ollama: http://localhost:11434/v1 и т.д.)
+  base_url: "https://openrouter.ai/api/v1"
+  model: "nousresearch/hermes-4-70b"     # или nousresearch/hermes-4-405b (умнее, дороже)
+  temperature: 0.8
+  max_tokens: 600
+
+# Общий файл личности. {NAME} и {MAIN} подставляются автоматически
+persona_file: "persona.md"
+
+# Основной аккаунт, куда передаём клиентов
+main_account:
+  username: "@my_main_account"
+
+# Рабочие аккаунты. session — имя файла сессии (создаётся через login.py)
+accounts:
+  - session: acc1
+    persona_name: "Анна"
+  - session: acc2
+    persona_name: "Мария"
+    # persona_file: "persona_maria.md"   # своя личность для этого аккаунта (необязательно)
+    # proxy: {proxy_type: socks5, addr: 1.2.3.4, port: 1080, username: u, password: p}
+
+behavior:
+  timezone: "Europe/Moscow"
+  working_hours: [9, 23]        # вне этих часов ответ откладывается до утра. [0, 24] = круглосуточно
+  debounce_seconds: 8           # ждём, пока клиент допишет серию сообщений
+  read_delay: [4, 25]           # через сколько секунд "прочитать" сообщение
+  typing_cps: 7                 # скорость "печати", символов в секунду
+  history_limit: 40             # сколько последних сообщений чата видит нейросеть
+  reply_to_contacts: false      # false = не отвечать людям из ваших контактов (друзьям, родным)
+  pause_on_manual: true         # если вы сами написали в чат с телефона — ИИ в этом чате замолкает
+  ignore_ids: []                # id пользователей, которым никогда не отвечать
