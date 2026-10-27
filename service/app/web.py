@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import bot, db, login, payments, services
+from . import bot, db, login, payments, reports, services
 from .config import BASE, UPLOADS
 from .runner import PERSONA_TEMPLATE, manager, parse_proxy
 from .security import check_init_data
@@ -97,6 +97,13 @@ async def trial(user: dict = Depends(consented_user)):
     if not services.start_trial(user):
         raise HTTPException(400, "Пробный период уже использован или недоступен")
     return services.user_view(services.get_user(user["id"]))
+
+
+@app.get("/api/leads")
+async def leads(user: dict = Depends(consented_user)):
+    rows = db.q("SELECT l.*, a.title AS account_title FROM leads l LEFT JOIN accounts a ON a.id=l.account_id "
+                "WHERE l.user_id=? ORDER BY l.id DESC LIMIT 100", user["id"])
+    return {"leads": [reports.lead_view(r) for r in rows], "report_chat": bool(user["report_chat_id"])}
 
 
 @app.post("/api/accept")

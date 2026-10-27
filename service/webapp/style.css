@@ -83,6 +83,11 @@ button:disabled { opacity: .35; }
   border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; max-height: 320px; overflow: auto; }
 details { margin-top: 8px; }
 
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 14px; margin-top: 6px; }
+.kv span { color: var(--hint); }
+.kv b { font-weight: 500; }
+nav.tabs button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
 /* документы */
 button.doc { display: flex; align-items: center; gap: 12px; text-align: left; background: rgba(255,255,255,.04);
   color: var(--text); border: 1px solid var(--line); font-weight: 600; margin-top: 8px; }

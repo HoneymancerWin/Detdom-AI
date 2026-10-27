@@ -14,7 +14,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import User
 
-from . import db, services
+from . import db, reports, services
 from .bot import notify
 from .config import API_HASH, API_ID, LLM_REASONING_EFFORT
 from .llm import generate
@@ -183,6 +183,10 @@ class AccountRunner:
             set_chat_status(self.id, event.chat_id, "paused" if cmd == "/ai off" else "active")
             await event.delete()
             return
+        if cmd == "/ai report":
+            await event.delete()
+            await self.send_report(event.chat_id)
+            return
         acc = self.account()
         if acc and account_settings(acc)["pause_on_manual"] and get_chat_status(self.id, event.chat_id) == "active":
             set_chat_status(self.id, event.chat_id, "paused")
@@ -308,21 +312,37 @@ class AccountRunner:
             history.pop(0)
         return history
 
+    async def describe_client(self, chat_id: int) -> tuple[str, str]:
+        u = await self.client.get_entity(chat_id)
+        name = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        who = f"{name} (@{u.username})" if u.username else f"{name} (id {u.id})"
+        return who, f"https://t.me/{u.username}" if u.username else ""
+
+    async def send_report(self, chat_id: int) -> None:
+        """Карточка по чату по команде /ai report — без передачи клиента."""
+        acc = self.account()
+        try:
+            who, link = await self.describe_client(chat_id)
+            report = await reports.build(self.client, chat_id)
+            reports.save(self.id, self.user_id, who, "отчёт по запросу (/ai report)", report)
+            await reports.deliver(self.user_id, reports.card_text(f"📋 Отчёт по диалогу · {acc['title']}", who, link, report))
+        except Exception:
+            log.exception("Аккаунт %s: не удалось составить отчёт по чату %s", self.id, chat_id)
+            await notify(self.user_id, "Не удалось составить отчёт по чату, попробуйте ещё раз позже.")
+
     async def handoff(self, acc: dict, chat_id: int, summary: str, last_msg) -> None:
         set_chat_status(self.id, chat_id, "handed_off")
-        client_user = await self.client.get_entity(chat_id)
-        who = (f"@{client_user.username}" if client_user.username
-               else f"{client_user.first_name or ''} {client_user.last_name or ''}".strip())
-        db.ex("INSERT INTO leads(account_id, user_id, client, summary, created_at) VALUES (?, ?, ?, ?, ?)",
-              self.id, self.user_id, who, summary, services.now())
-        text = f"🔥 Клиент передан (аккаунт {acc['title']})\nКто: {who} (id {client_user.id})\n\n{summary}"
+        who, link = await self.describe_client(chat_id)
+        report = await reports.build(self.client, chat_id)
+        reports.save(self.id, self.user_id, who, summary, report)
+        text = reports.card_text(f"🔥 Клиент передан · {acc['title']}", who, link, report, reason=summary)
         if acc["main_username"]:
             try:
                 await self.client.send_message(acc["main_username"], text)
                 await self.client.forward_messages(acc["main_username"], last_msg)
             except Exception as e:
                 log.warning("Аккаунт %s: не удалось написать на основной аккаунт: %s", self.id, e)
-        await notify(self.user_id, text)
+        await reports.deliver(self.user_id, text)
 
 
 class Manager:

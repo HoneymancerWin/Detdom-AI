@@ -17,6 +17,7 @@ const ask = (msg) => new Promise((res) => (tg?.isVersionAtLeast?.("6.2") ? tg.sh
 let S = null;          // данные пользователя (/api/me)
 let A = null;          // данные админки
 let U = [];            // пользователи в админке
+let L = null;          // карточки клиентов
 let M = null;          // аккаунты на проверке
 let modSearch = "";
 let modFlagged = false;
@@ -51,6 +52,7 @@ const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
   accounts: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
   plans: '<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/>',
+  leads: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/>',
   mod: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
@@ -109,8 +111,8 @@ function render() {
     document.title = s.app_name;
     return;
   }
-  const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, plans: plansView, mod: modView, admin: adminView }[tab]();
-  const tabs = [["home", "Главная"], ["accounts", "Аккаунты"], ["plans", "Тариф"]];
+  const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, leads: leadsView, plans: plansView, mod: modView, admin: adminView }[tab]();
+  const tabs = [["home", "Главная"], ["accounts", "Аккаунты"], ["leads", "Клиенты"], ["plans", "Тариф"]];
   if (S.user.is_admin) tabs.push(["mod", "Проверка"], ["admin", "Админ"]);
   $("#app").innerHTML = `
     ${brand()}
@@ -345,6 +347,32 @@ function plansView() {
   return html;
 }
 
+function leadsView() {
+  if (!L) return `<div class="card muted">Загрузка…</div>`;
+  const ago = (ts) => fmtDate(ts);
+  const dur = (sec) => { const m = Math.max(Math.round(sec / 60), 1); return m < 60 ? `${m} мин` : m < 1440 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${Math.floor(m / 1440)} дн`; };
+  return `
+    <div class="card">
+      <h2>Клиенты</h2>
+      <p class="muted">Карточка появляется, когда нейросеть передаёт человека на ваш основной аккаунт. По любому чату её можно получить вручную: напишите в чате с рабочего аккаунта <b>/ai report</b>.</p>
+      <p class="muted">Куда приходят карточки: <b>${L.report_chat ? "в вашу группу" : "в личку от бота"}</b>.
+        ${L.report_chat ? "Вернуть в личку — команда /unlink в группе." : "Чтобы получать их в группу: добавьте бота в группу и отправьте там <b>/link</b>."}</p>
+    </div>
+    ${L.leads.length ? "" : `<div class="card muted">Пока карточек нет.</div>`}
+    ${L.leads.map((l) => `
+      <div class="card lead">
+        <div class="row"><b>${esc(l.client)}</b><span class="muted">${ago(l.created_at)}</span></div>
+        <p class="muted">${esc(l.account_title || "аккаунт удалён")}${l.msg_count ? ` · общались ${dur(l.created_at - l.started_at)} · ${l.msg_count} сообщ.` : ""}</p>
+        <div class="kv">${l.fields.filter(([k]) => l.details[k]).map(([k, label]) => `<span>${esc(label)}</span><b>${esc(l.details[k])}</b>`).join("") || '<span>Подробностей нет</span><b>—</b>'}</div>
+        ${l.summary ? `<p class="muted" style="margin-top:8px">${esc(l.summary)}</p>` : ""}
+      </div>`).join("")}`;
+}
+
+async function loadLeads() {
+  L = await api("/api/leads");
+  render();
+}
+
 function modView() {
   if (!M) return `<div class="card muted">Загрузка…</div>`;
   const flagged = M.filter((a) => a.flags.length).length;
@@ -521,6 +549,7 @@ const ACT = {
     render();
     if (tab === "admin") await loadAdmin();
     if (tab === "mod") await loadMod();
+    if (tab === "leads") await loadLeads();
   },
   async connect(el) {
     stopQr();

@@ -2,7 +2,7 @@
 import logging
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import (CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp,
                            Message, WebAppInfo)
 
@@ -66,7 +66,27 @@ async def send_welcome(m: Message) -> None:
         await m.answer(text, reply_markup=app_keyboard())
 
 
-@dp.message()
+@dp.message(Command("link"))
+async def on_link(m: Message) -> None:
+    """В группе: карточки клиентов владельца будут приходить сюда."""
+    if m.chat.type == "private":
+        await m.answer("Добавьте меня в группу и отправьте там /link — карточки клиентов будут приходить в группу.")
+        return
+    user = services.get_user(m.from_user.id)
+    if not user:
+        await m.answer("Сначала откройте меня в личке и нажмите /start.")
+        return
+    db.ex("UPDATE users SET report_chat_id=? WHERE id=?", m.chat.id, user["id"])
+    await m.answer("✅ Готово: карточки клиентов будут приходить в эту группу. Отключить — /unlink")
+
+
+@dp.message(Command("unlink"))
+async def on_unlink(m: Message) -> None:
+    db.ex("UPDATE users SET report_chat_id=0 WHERE id=?", m.from_user.id)
+    await m.answer("Карточки снова будут приходить в личку от бота.")
+
+
+@dp.message(F.chat.type == "private")
 async def on_other(m: Message) -> None:
     user = services.get_user(m.from_user.id)
     if not user or not services.has_consent(user):

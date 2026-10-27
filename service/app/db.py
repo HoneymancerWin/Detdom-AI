@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, created_at INTEGER,
   is_banned INTEGER DEFAULT 0, plan TEXT DEFAULT '', expires_at INTEGER DEFAULT 0,
   slots INTEGER DEFAULT 1, replies_left INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0,
-  accepted_terms INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0);
+  accepted_terms INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0, report_chat_id INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS accounts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tg_id INTEGER UNIQUE, title TEXT,
   session TEXT DEFAULT '', enabled INTEGER DEFAULT 1, persona TEXT DEFAULT '', persona_name TEXT DEFAULT '',
@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS invoices(
   amount REAL, link TEXT, status TEXT DEFAULT 'active', created_at INTEGER);
 CREATE TABLE IF NOT EXISTS leads(
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, user_id INTEGER, client TEXT,
-  summary TEXT, created_at INTEGER);
+  summary TEXT, created_at INTEGER, details TEXT DEFAULT '', msg_count INTEGER DEFAULT 0,
+  started_at INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -100,6 +101,12 @@ def init() -> None:
     if "trial_used" not in columns:  # раньше пробный выдавался сразу — у таких он уже использован
         conn.execute("ALTER TABLE users ADD COLUMN trial_used INTEGER DEFAULT 0")
         conn.execute("UPDATE users SET trial_used=1 WHERE plan!='' OR expires_at>0")
+    if "report_chat_id" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN report_chat_id INTEGER DEFAULT 0")
+    lead_columns = {r["name"] for r in q("PRAGMA table_info(leads)")}
+    for col, kind in (("details", "TEXT DEFAULT ''"), ("msg_count", "INTEGER DEFAULT 0"), ("started_at", "INTEGER DEFAULT 0")):
+        if col not in lead_columns:
+            conn.execute(f"ALTER TABLE leads ADD COLUMN {col} {kind}")
     acc_columns = {r["name"] for r in q("PRAGMA table_info(accounts)")}
     if "blocked" not in acc_columns:
         conn.execute("ALTER TABLE accounts ADD COLUMN blocked INTEGER DEFAULT 0")
