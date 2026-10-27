@@ -6,7 +6,8 @@ import json
 import urllib.request
 
 URL = "https://pay.api.xrocket.exchange/api/docs-json"
-spec = json.load(urllib.request.urlopen(URL, timeout=30))
+req = urllib.request.Request(URL, headers={"User-Agent": "curl/8.0", "Accept": "application/json"})
+spec = json.load(urllib.request.urlopen(req, timeout=30))
 schemas = spec.get("components", {}).get("schemas", {})
 
 
