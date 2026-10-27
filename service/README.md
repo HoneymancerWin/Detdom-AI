@@ -32,6 +32,16 @@ Telegram-бот + веб-приложение (Telegram Mini App): пользо�
 
 ## Установка на сервер (Ubuntu 22.04/24.04)
 
+Быстрый способ — скрипт сам всё спросит и настроит:
+
+```bash
+apt update && apt install -y git
+git clone https://github.com/HoneymancerWin/Detdom-AI.git /opt/kinderheim
+bash /opt/kinderheim/service/deploy/install.sh
+```
+
+Вручную, то же самое по шагам:
+
 ```bash
 # 1. Система
 apt update && apt install -y python3 python3-venv git caddy
