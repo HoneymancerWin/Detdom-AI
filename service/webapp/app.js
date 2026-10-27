@@ -1,6 +1,11 @@
 const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
+try {
+  tg?.setHeaderColor?.("#000000");
+  tg?.setBackgroundColor?.("#000000");
+  tg?.setBottomBarColor?.("#000000");
+} catch (_) {}
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -32,8 +37,17 @@ const SETTINGS_GROUPS = [
     ["welcome_text", "Приветствие на /start", "area"]]],
   ["Цены и пробный период", [["slot_price", "Доп. аккаунт, $ за 30 дней"], ["slot_replies_30d", "Ответов на доп. аккаунт за 30 дней"],
     ["trial_days", "Пробный период, дней (0 = без пробного)"], ["trial_replies", "Ответов в пробном периоде"]]],
-  ["Тексты", [["pay_help", "Как оплатить картой РФ", "area"], ["terms", "Условия использования", "area"]]],
+  ["Тексты", [["pay_help", "Как оплатить картой РФ", "area"]]],
+  ["Документы", [["terms", "Пользовательское соглашение", "legal"], ["privacy", "Политика конфиденциальности", "legal"]]],
 ];
+
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  accounts: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
+  plans: '<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/>',
+  admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 
 function toast(msg) {
   const t = $("#toast");
@@ -63,6 +77,7 @@ async function load() {
     return;
   }
   if (!provider || !S.providers.some((p) => p.id === provider)) provider = S.providers[0]?.id || null;
+  document.documentElement.style.setProperty("--bg-image", S.settings.background ? `url("${S.settings.background}")` : "none");
   render();
 }
 
@@ -74,18 +89,41 @@ function openLink(link) {
 
 // ---------- экраны ----------
 
-function render() {
+function brand() {
   const s = S.settings;
   const logo = s.logo ? `<img src="${esc(s.logo)}" alt="">` : `<div class="logo-ph">${esc((s.app_name || "K")[0])}</div>`;
+  return `<header class="brand">${logo}<div><h1>${esc(s.app_name)}</h1><p>${esc(s.app_tagline)}</p></div></header>`;
+}
+
+function render() {
+  const s = S.settings;
+  if (S.user.needs_consent) {
+    $("#app").innerHTML = brand() + consentView();
+    document.title = s.app_name;
+    return;
+  }
   const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, plans: plansView, admin: adminView }[tab]();
-  const tabs = [["home", "🏠", "Главная"], ["accounts", "🤖", "Аккаунты"], ["plans", "💎", "Тариф"]];
-  if (S.user.is_admin) tabs.push(["admin", "⚙️", "Админ"]);
+  const tabs = [["home", "Главная"], ["accounts", "Аккаунты"], ["plans", "Тариф"]];
+  if (S.user.is_admin) tabs.push(["admin", "Админ"]);
   $("#app").innerHTML = `
-    <header class="brand">${logo}<div><h1>${esc(s.app_name)}</h1><p>${esc(s.app_tagline)}</p></div></header>
-    ${view}
-    <nav class="tabs">${tabs.map(([k, i, t]) => `<button data-act="tab" data-tab="${k}" class="${tab === k ? "on" : ""}"><span class="ico">${i}</span>${t}</button>`).join("")}</nav>`;
+    ${brand()}
+    <main class="view">${view}</main>
+    <nav class="tabs">${tabs.map(([k, t]) => `<button data-act="tab" data-tab="${k}" class="${tab === k ? "on" : ""}">${icon(k)}<span>${t}</span></button>`).join("")}</nav>`;
   document.title = s.app_name;
   if (conn?.step === "qr" && conn.url) drawQr(conn.url);
+}
+
+function consentView() {
+  return `
+    <div class="card consent">
+      <h2>Прежде чем начать</h2>
+      <p class="muted">Ознакомьтесь с документами сервиса. Без их принятия пользоваться приложением нельзя.</p>
+      <button class="doc" data-act="openDoc" data-doc="terms"><span>📄</span><b>Пользовательское соглашение</b><i>›</i></button>
+      <button class="doc" data-act="openDoc" data-doc="privacy"><span>🔒</span><b>Политика конфиденциальности</b><i>›</i></button>
+      <label class="check"><input type="checkbox" id="consent_check" data-act="consentCheck">
+        <span>Мне есть 18 лет. Я прочитал(а) и принимаю пользовательское соглашение, политику конфиденциальности и даю согласие на обработку персональных данных</span></label>
+      <button id="consent_btn" data-act="accept" disabled>Принять и продолжить</button>
+    </div>`;
 }
 
 function homeView() {
@@ -115,8 +153,10 @@ function homeView() {
       </ol>
     </div>
     <div class="card">
-      <details><summary>Условия использования</summary><p class="pre muted">${esc(s.terms)}</p></details>
-      ${s.support ? `<p class="muted">Поддержка: ${esc(s.support)}</p>` : ""}
+      <h2>Документы</h2>
+      <button class="doc" data-act="openDoc" data-doc="terms"><span>📄</span><b>Пользовательское соглашение</b><i>›</i></button>
+      <button class="doc" data-act="openDoc" data-doc="privacy"><span>🔒</span><b>Политика конфиденциальности</b><i>›</i></button>
+      ${s.support ? `<p class="muted" style="margin-top:10px">Поддержка: ${esc(s.support)}</p>` : ""}
     </div>`;
 }
 
@@ -282,8 +322,8 @@ function plansView() {
 function adminView() {
   if (!A) return `<div class="card muted">Загрузка…</div>`;
   const st = A.stats, s = A.settings;
-  const field = ([key, label, type]) => `<label>${esc(label)}</label>${type === "area"
-    ? `<textarea id="s_${key}">${esc(s[key])}</textarea>` : `<input id="s_${key}" value="${esc(s[key])}">`}`;
+  const field = ([key, label, type]) => `<label>${esc(label)}</label>${type === "area" || type === "legal"
+    ? `<textarea id="s_${key}" class="${type === "legal" ? "big" : ""}">${esc(s[key])}</textarea>` : `<input id="s_${key}" value="${esc(s[key])}">`}`;
   return `
     <div class="card">
       <h2>Статистика</h2>
@@ -298,15 +338,24 @@ function adminView() {
     </div>
 
     <div class="card">
-      <h2>Логотип</h2>
-      ${s.logo ? `<img src="${esc(s.logo)}" style="width:72px;height:72px;border-radius:14px;object-fit:cover">` : `<p class="muted">Не загружен</p>`}
-      <input type="file" id="logo" accept="image/png,image/jpeg,image/webp" style="margin-top:8px">
-      <button class="secondary" style="margin-top:8px" data-act="uploadLogo">Загрузить</button>
-      <p class="muted">Показывается в приложении и в приветствии бота. Аватарку самого бота Telegram разрешает менять только в @BotFather → /setuserpic.</p>
+      <h2>Логотип и фон</h2>
+      <div class="images">
+        <div>
+          ${s.logo ? `<img class="thumb" src="${esc(s.logo)}">` : `<div class="thumb empty">нет</div>`}
+          <label class="file">Загрузить логотип<input type="file" data-upload="logo" accept="image/png,image/jpeg,image/webp"></label>
+        </div>
+        <div>
+          ${s.background ? `<img class="thumb tall" src="${esc(s.background)}">` : `<div class="thumb tall empty">нет</div>`}
+          <label class="file">Загрузить фон<input type="file" data-upload="background" accept="image/png,image/jpeg,image/webp"></label>
+          <button class="ghost small" data-act="resetBg">Вернуть стандартный</button>
+        </div>
+      </div>
+      <p class="muted">Логотип показывается в приложении и в приветствии бота. Аватарку самого бота меняют в @BotFather → /setuserpic.</p>
     </div>
 
     <div class="card">
       ${SETTINGS_GROUPS.map(([title, fields]) => `<h3>${esc(title)}</h3>${fields.map(field).join("")}`).join("")}
+      <p class="muted">Если изменить документы, всем пользователям нужно будет принять новую редакцию.</p>
       <div class="btns"><button data-act="saveSettings">Сохранить настройки</button></div>
       <button class="secondary" style="margin-top:8px" data-act="applyBot">Применить имя и описание к боту</button>
     </div>
@@ -506,15 +555,23 @@ const ACT = {
     openLink(r.link);
     toast("После оплаты аккаунт добавится автоматически");
   },
-  async uploadLogo() {
-    const file = $("#logo").files[0];
-    if (!file) return toast("Выберите картинку");
-    const fd = new FormData();
-    fd.append("file", file);
-    await api("/api/admin/logo", "POST", fd);
-    toast("Логотип обновлён");
+  async resetBg() {
+    await api("/api/admin/image/background", "DELETE");
+    toast("Стандартный фон");
     await load();
     await loadAdmin();
+  },
+  openDoc(el) {
+    const url = `${location.origin}/${el.dataset.doc}`;
+    if (tg) tg.openLink(url); else window.open(url, "_blank");
+  },
+  consentCheck(el) {
+    $("#consent_btn").disabled = !el.checked;
+  },
+  async accept() {
+    await api("/api/accept", "POST");
+    await load();
+    toast("Добро пожаловать!");
   },
   async saveSettings() {
     const body = {};
@@ -580,6 +637,22 @@ document.addEventListener("click", async (e) => {
     if (el.type === "checkbox") el.checked = !el.checked;
   } finally {
     if (el.isConnected) el.disabled = false;
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  const kind = e.target.dataset?.upload;
+  if (!kind || !e.target.files[0]) return;
+  const fd = new FormData();
+  fd.append("file", e.target.files[0]);
+  try {
+    toast("Загружаю…");
+    await api(`/api/admin/image/${kind}`, "POST", fd);
+    toast(kind === "logo" ? "Логотип обновлён" : "Фон обновлён");
+    await load();
+    await loadAdmin();
+  } catch (err) {
+    toast(err.message);
   }
 });
 

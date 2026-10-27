@@ -1,10 +1,10 @@
 """Telegram-бот: вход в приложение и уведомления."""
 import logging
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.types import (FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Message,
-                           WebAppInfo)
+from aiogram.types import (CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp,
+                           Message, WebAppInfo)
 
 from . import db, services
 from .config import BOT_TOKEN, UPLOADS, WEBAPP_URL
@@ -20,10 +20,43 @@ def app_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text=f"🚀 Открыть {name}", web_app=WebAppInfo(url=WEBAPP_URL))]])
 
 
+def consent_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📄 Пользовательское соглашение", url=f"{WEBAPP_URL}/terms")],
+        [InlineKeyboardButton(text="🔒 Политика конфиденциальности", url=f"{WEBAPP_URL}/privacy")],
+        [InlineKeyboardButton(text="✅ Принимаю", callback_data="accept_terms")],
+    ])
+
+
+async def ask_consent(m: Message) -> None:
+    await m.answer(
+        f"Добро пожаловать в {db.get_setting('app_name')}!\n\n"
+        "Перед началом работы ознакомьтесь с пользовательским соглашением и политикой конфиденциальности.\n\n"
+        "Нажимая «Принимаю», вы подтверждаете, что вам исполнилось 18 лет, и соглашаетесь с условиями "
+        "сервиса и обработкой персональных данных.",
+        reply_markup=consent_keyboard())
+
+
+@dp.callback_query(F.data == "accept_terms")
+async def on_accept(c: CallbackQuery) -> None:
+    services.ensure_user({"id": c.from_user.id, "username": c.from_user.username, "first_name": c.from_user.first_name})
+    services.accept_terms(c.from_user.id)
+    await c.answer("Спасибо! Условия приняты")
+    await c.message.edit_reply_markup(reply_markup=None)
+    await send_welcome(c.message)
+
+
 @dp.message(CommandStart())
 async def on_start(m: Message) -> None:
     u = m.from_user
-    services.ensure_user({"id": u.id, "username": u.username, "first_name": u.first_name})
+    user = services.ensure_user({"id": u.id, "username": u.username, "first_name": u.first_name})
+    if not services.has_consent(user):
+        await ask_consent(m)
+        return
+    await send_welcome(m)
+
+
+async def send_welcome(m: Message) -> None:
     text = db.get_setting("welcome_text")
     logo = db.get_setting("logo")
     if logo and (UPLOADS / logo.rsplit("/", 1)[-1]).exists():
@@ -35,6 +68,10 @@ async def on_start(m: Message) -> None:
 
 @dp.message()
 async def on_other(m: Message) -> None:
+    user = services.get_user(m.from_user.id)
+    if not user or not services.has_consent(user):
+        await ask_consent(m)
+        return
     await m.answer("Всё управление — в приложении 👇", reply_markup=app_keyboard())
 
 

@@ -99,4 +99,13 @@ def user_view(user: dict) -> dict:
         "slots": max_accounts(user), "used": used_accounts(user["id"]),
         "replies_left": None if admin else user["replies_left"],
         "is_admin": admin, "active": sub_active(user), "is_banned": bool(user["is_banned"]),
+        "needs_consent": not has_consent(user),
     }
+
+
+def has_consent(user: dict) -> bool:
+    return user["accepted_terms"] >= int(db.get_setting("terms_version") or 1)
+
+
+def accept_terms(user_id: int) -> None:
+    db.ex("UPDATE users SET accepted_terms=? WHERE id=?", int(db.get_setting("terms_version") or 1), user_id)

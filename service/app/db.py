@@ -1,7 +1,10 @@
 """SQLite: пользователи, аккаунты, тарифы, счета, настройки."""
 import sqlite3
+from pathlib import Path
 
 from .config import DATA
+
+LEGAL = Path(__file__).parent / "legal"
 
 conn = sqlite3.connect(DATA / "kinderheim.db", check_same_thread=False, isolation_level=None)
 conn.row_factory = sqlite3.Row
@@ -11,7 +14,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, created_at INTEGER,
   is_banned INTEGER DEFAULT 0, plan TEXT DEFAULT '', expires_at INTEGER DEFAULT 0,
-  slots INTEGER DEFAULT 1, replies_left INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0);
+  slots INTEGER DEFAULT 1, replies_left INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0,
+  accepted_terms INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS accounts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tg_id INTEGER UNIQUE, title TEXT,
   session TEXT DEFAULT '', enabled INTEGER DEFAULT 1, persona TEXT DEFAULT '', persona_name TEXT DEFAULT '',
@@ -62,13 +66,10 @@ DEFAULT_SETTINGS = {
         "Нет криптовалюты? Откройте бота → раздел P2P / Купить → купите USDT за рубли с карты РФ, "
         "затем вернитесь и оплатите счёт. Это занимает пару минут."
     ),
-    "terms": (
-        "Сервис подключает нейросеть к вашему Telegram-аккаунту по вашему согласию. Доступ к аккаунту "
-        "хранится в зашифрованном виде и используется только для ответов на входящие сообщения. "
-        "Запрещено использовать сервис для рассылок, спама и обмана. Telegram может ограничить аккаунт "
-        "за автоматизацию — вы используете сервис на свой риск. Отключить доступ можно в любой момент: "
-        "удалите аккаунт в приложении или завершите сеанс в настройках Telegram → Устройства."
-    ),
+    "terms": (LEGAL / "terms.txt").read_text(encoding="utf-8"),
+    "privacy": (LEGAL / "privacy.txt").read_text(encoding="utf-8"),
+    "terms_version": "1",
+    "background": "/bg.jpg",
 }
 
 DEFAULT_PLANS = [
@@ -81,8 +82,18 @@ DEFAULT_PLANS = [
 ]
 
 
+# Короткий текст условий из первой версии — заменяем на полное соглашение
+OLD_TERMS_PREFIX = "Сервис подключает нейросеть к вашему Telegram-аккаунту по вашему согласию."
+
+
 def init() -> None:
     conn.executescript(SCHEMA)
+    columns = {r["name"] for r in q("PRAGMA table_info(users)")}
+    if "accepted_terms" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN accepted_terms INTEGER DEFAULT 0")
+    old = q1("SELECT value FROM settings WHERE key='terms'")
+    if old and old["value"].startswith(OLD_TERMS_PREFIX):
+        set_setting("terms", DEFAULT_SETTINGS["terms"])
     for key, value in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (key, value))
     if not q1("SELECT id FROM plans LIMIT 1"):

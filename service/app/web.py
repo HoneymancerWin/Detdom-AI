@@ -1,9 +1,11 @@
 """API веб-приложения (Telegram Mini App) и раздача его файлов."""
+import html
 import json
 import time
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,7 +17,14 @@ from .security import check_init_data
 app = FastAPI(title="Kinderheim AI", docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_SETTINGS = ["app_name", "app_tagline", "app_description", "support", "logo", "slot_price",
-                   "slot_replies_30d", "pay_help", "terms"]
+                   "slot_replies_30d", "pay_help", "background"]
+LEGAL_PAGES = {"terms": "Пользовательское соглашение", "privacy": "Политика конфиденциальности"}
+LEGAL_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} — {app}</title>
+<style>body{{margin:0;background:#0b0b0c;color:#e8e8e8;font:15px/1.6 -apple-system,Segoe UI,Roboto,sans-serif}}
+main{{max-width:760px;margin:0 auto;padding:28px 18px 60px}}h1{{font-size:22px;margin:0 0 4px}}
+.app{{color:#8d8d93;margin:0 0 24px}}.text{{white-space:pre-wrap}}</style></head>
+<body><main><h1>{title}</h1><p class="app">{app}</p><div class="text">{text}</div></main></body></html>"""
 
 
 async def current_user(request: Request) -> dict:
@@ -26,6 +35,12 @@ async def current_user(request: Request) -> dict:
     user = services.ensure_user(tg_user)
     if user["is_banned"]:
         raise HTTPException(403, "Доступ заблокирован")
+    return user
+
+
+async def consented_user(user: dict = Depends(current_user)) -> dict:
+    if not services.has_consent(user):
+        raise HTTPException(451, "Сначала примите пользовательское соглашение и политику конфиденциальности")
     return user
 
 
@@ -65,6 +80,20 @@ async def me(user: dict = Depends(current_user)):
     }
 
 
+@app.post("/api/accept")
+async def accept(user: dict = Depends(current_user)):
+    services.accept_terms(user["id"])
+    return {"ok": True}
+
+
+@app.get("/terms", response_class=HTMLResponse)
+@app.get("/privacy", response_class=HTMLResponse)
+async def legal_page(request: Request):
+    key = request.url.path.strip("/")
+    return LEGAL_PAGE.format(title=LEGAL_PAGES[key], app=html.escape(db.get_setting("app_name")),
+                             text=html.escape(db.get_setting(key)))
+
+
 # ---------- подключение аккаунта ----------
 
 def _can_add(user: dict) -> None:
@@ -92,24 +121,24 @@ class PasswordIn(BaseModel):
 
 
 @app.post("/api/login/phone")
-async def login_phone(body: PhoneIn, user: dict = Depends(current_user)):
+async def login_phone(body: PhoneIn, user: dict = Depends(consented_user)):
     _can_add(user)
     await _login_call(login.start_phone(user["id"], body.phone))
     return {"ok": True}
 
 
 @app.post("/api/login/code")
-async def login_code(body: CodeIn, user: dict = Depends(current_user)):
+async def login_code(body: CodeIn, user: dict = Depends(consented_user)):
     return await _login_call(login.submit_code(user["id"], body.code))
 
 
 @app.post("/api/login/password")
-async def login_password(body: PasswordIn, user: dict = Depends(current_user)):
+async def login_password(body: PasswordIn, user: dict = Depends(consented_user)):
     return await _login_call(login.submit_password(user["id"], body.password))
 
 
 @app.post("/api/login/qr")
-async def login_qr(user: dict = Depends(current_user)):
+async def login_qr(user: dict = Depends(consented_user)):
     _can_add(user)
     return {"url": await _login_call(login.start_qr(user["id"]))}
 
@@ -160,7 +189,7 @@ def clean_settings(raw: dict) -> dict:
 
 
 @app.patch("/api/accounts/{account_id}")
-async def update_account(account_id: int, body: AccountIn, user: dict = Depends(current_user)):
+async def update_account(account_id: int, body: AccountIn, user: dict = Depends(consented_user)):
     acc = own_account(account_id, user)
     fields = body.model_dump(exclude_none=True)
     if len(fields.get("persona", "")) > 30000:
@@ -214,7 +243,7 @@ async def _invoice(user: dict, provider: str, **kwargs) -> dict:
 
 
 @app.post("/api/buy")
-async def buy(body: BuyIn, user: dict = Depends(current_user)):
+async def buy(body: BuyIn, user: dict = Depends(consented_user)):
     plan = db.q1("SELECT * FROM plans WHERE id=? AND active=1", body.plan_id)
     if not plan:
         raise HTTPException(404, "Тариф не найден")
@@ -227,7 +256,7 @@ async def buy(body: BuyIn, user: dict = Depends(current_user)):
 
 
 @app.post("/api/buy_slot")
-async def buy_slot(body: SlotIn, user: dict = Depends(current_user)):
+async def buy_slot(body: SlotIn, user: dict = Depends(consented_user)):
     if user["expires_at"] <= services.now():
         raise HTTPException(400, "Сначала оформите тариф")
     amount, replies = services.slot_offer(user)
@@ -273,9 +302,14 @@ async def admin_data(_: dict = Depends(current_admin)):
 
 @app.put("/api/admin/settings")
 async def admin_settings(body: dict[str, str], _: dict = Depends(current_admin)):
+    legal_changed = False
     for key, value in body.items():
-        if key in db.DEFAULT_SETTINGS and key != "logo":
+        if key in db.DEFAULT_SETTINGS and key not in ("logo", "background", "terms_version"):
+            if key in LEGAL_PAGES and value != db.get_setting(key):
+                legal_changed = True
             db.set_setting(key, value)
+    if legal_changed:  # новая редакция документов — все пользователи примут её заново
+        db.set_setting("terms_version", str(int(db.get_setting("terms_version") or 1) + 1))
     return {"ok": True}
 
 
@@ -294,20 +328,31 @@ async def admin_plans(body: list[PlanIn], _: dict = Depends(current_admin)):
     return {"ok": True}
 
 
-@app.post("/api/admin/logo")
-async def admin_logo(file: UploadFile = File(...), _: dict = Depends(current_admin)):
+@app.post("/api/admin/image/{kind}")
+async def admin_image(kind: str, file: UploadFile = File(...), _: dict = Depends(current_admin)):
+    """kind: logo — логотип, background — фон приложения."""
+    if kind not in ("logo", "background"):
+        raise HTTPException(404)
     ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}.get(file.content_type)
     if not ext:
         raise HTTPException(400, "Нужна картинка PNG, JPG или WEBP")
     data = await file.read()
-    if len(data) > 3 * 1024 * 1024:
-        raise HTTPException(400, "Картинка больше 3 МБ")
-    for old in UPLOADS.glob("logo_*"):
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "Картинка больше 8 МБ")
+    for old in UPLOADS.glob(f"{kind}_*"):
         old.unlink()
-    name = f"logo_{int(time.time())}.{ext}"
+    name = f"{kind}_{int(time.time())}.{ext}"
     (UPLOADS / name).write_bytes(data)
-    db.set_setting("logo", f"/uploads/{name}")
-    return {"logo": f"/uploads/{name}"}
+    db.set_setting(kind, f"/uploads/{name}")
+    return {kind: f"/uploads/{name}"}
+
+
+@app.delete("/api/admin/image/background")
+async def admin_reset_background(_: dict = Depends(current_admin)):
+    for old in UPLOADS.glob("background_*"):
+        old.unlink()
+    db.set_setting("background", db.DEFAULT_SETTINGS["background"])
+    return {"ok": True}
 
 
 @app.post("/api/admin/apply_bot")
