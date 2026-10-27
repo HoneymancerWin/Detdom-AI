@@ -147,6 +147,12 @@ def clean_settings(raw: dict) -> dict:
             out["timezone"] = raw["timezone"]
         except Exception:
             raise HTTPException(400, "Неизвестный часовой пояс")
+    delay = raw.get("reply_delay")
+    if isinstance(delay, list) and len(delay) == 2:
+        low, high = (min(max(float(x), 0), 120) for x in delay)
+        out["reply_delay"] = [min(low, high), max(low, high)]
+    if "max_reply_chars" in raw:
+        out["max_reply_chars"] = min(max(int(raw["max_reply_chars"] or 0), 0), 4000)
     for key in ("reply_to_contacts", "pause_on_manual"):
         if key in raw:
             out[key] = bool(raw[key])

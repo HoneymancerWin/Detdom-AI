@@ -27,8 +27,9 @@ HANDOFF_RE = re.compile(r"<<\s*HANDOFF\s*:(.*?)>>", re.S | re.I)
 WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 PERSONA_TEMPLATE = (Path(__file__).parent / "persona_template.md").read_text(encoding="utf-8")
 DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow",
-                            "reply_to_contacts": False, "pause_on_manual": True}
-HISTORY_LIMIT = 40
+                            "reply_to_contacts": False, "pause_on_manual": True,
+                            "reply_delay": [0, 0], "max_reply_chars": 0}
+HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
 
@@ -88,6 +89,22 @@ def describe(msg) -> str:
     return " ".join(parts)
 
 
+def clean_answer(text: str, persona_name: str, max_chars: int) -> str:
+    """Убирает «Имя:» и кавычки, которыми маленькие модели обрамляют реплику, и обрезает длинный ответ."""
+    text = text.strip()
+    if persona_name:
+        text = re.sub(rf"^\s*{re.escape(persona_name)}\s*:\s*", "", text, flags=re.I)
+    text = text.strip().strip('"«»').strip()
+    if max_chars and len(text) > max_chars:
+        kept = ""
+        for sentence in re.split(r"(?<=[.!?…)])\s+|\n+", text):
+            if kept and len(kept) + len(sentence) > max_chars:
+                break
+            kept = f"{kept} {sentence}".strip() if kept else sentence
+        text = kept[:max_chars * 2]
+    return text
+
+
 def split_messages(text: str) -> list[str]:
     parts = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     if len(parts) > 4:
@@ -118,6 +135,7 @@ class AccountRunner:
         self.client = make_client(decrypt(acc["session"]), acc["proxy"])
         self.version: dict[int, int] = {}
         self.locks: dict[int, asyncio.Lock] = {}
+        self.answered: dict[int, int] = {}      # до какого входящего сообщения уже ответили
         self.sent_ids: set[int] = set()
         self.main_ids: dict[str, int | None] = {}
         self.me = None
@@ -189,7 +207,7 @@ class AccountRunner:
         if self.version.get(chat_id) != v:
             return
         async with self.locks.setdefault(chat_id, asyncio.Lock()):
-            if self.version.get(chat_id) != v:
+            if self.version.get(chat_id) != v or self.answered.get(chat_id, 0) >= v:
                 return
             try:
                 await self.reply(chat_id, last_msg)
@@ -201,6 +219,9 @@ class AccountRunner:
         settings = account_settings(acc)
         tz = ZoneInfo(settings["timezone"])
         await wait_working_hours(settings, tz)
+        low, high = settings["reply_delay"]
+        if high > 0:  # чаще отвечает быстро, иногда — сильно позже, как живой человек
+            await asyncio.sleep(random.triangular(low, high, low) * 60)
         await asyncio.sleep(random.uniform(4, 20))
         await self.client.send_read_acknowledge(chat_id)
         await asyncio.sleep(random.uniform(2, 6))
@@ -211,12 +232,17 @@ class AccountRunner:
         if not services.sub_active(services.get_user(self.user_id)):
             return
 
+        self.answered[chat_id] = self.version.get(chat_id, 0)
         history = await self.load_history(chat_id)
-        answer = await generate(build_system_prompt(acc, tz), history)
+        max_chars = settings["max_reply_chars"]
+        answer = await generate(build_system_prompt(acc, tz), history,
+                                max_tokens=max_chars // 2 + 40 if max_chars else 600)
         if not answer:
             return
         match = HANDOFF_RE.search(answer)
-        answer = HANDOFF_RE.sub("", answer).strip()
+        answer = clean_answer(HANDOFF_RE.sub("", answer), acc["persona_name"], max_chars)
+        if not answer:
+            return
         for part in split_messages(answer):
             async with self.client.action(chat_id, "typing"):
                 await asyncio.sleep(min(max(len(part) / TYPING_CPS, 1.5), 20))

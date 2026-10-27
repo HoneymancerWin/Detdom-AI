@@ -185,7 +185,8 @@ function connectView() {
 function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
-  const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true, ...a.settings };
+  const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
+    reply_delay: [0, 0], max_reply_chars: 0, ...a.settings };
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -205,6 +206,13 @@ function editorView() {
         <div><label>до (час)</label><input id="e_h2" type="number" min="1" max="24" value="${st.working_hours[1]}"></div>
       </div>
       <p class="muted">С 0 до 24 — круглосуточно. Вне этих часов ответ откладывается до утра.</p>
+      <div class="inline">
+        <div><label>Пауза перед ответом от (мин)</label><input id="e_d1" type="number" min="0" max="120" step="0.5" value="${st.reply_delay[0]}"></div>
+        <div><label>до (мин)</label><input id="e_d2" type="number" min="0" max="120" step="0.5" value="${st.reply_delay[1]}"></div>
+      </div>
+      <p class="muted">Каждый раз случайно в этих пределах: чаще ближе к минимуму, иногда дольше. 0 и 0 — без паузы.</p>
+      <label>Максимальная длина ответа (символов, 0 — без ограничения)</label>
+      <input id="e_max" type="number" min="0" max="4000" value="${st.max_reply_chars}">
       <label>Часовой пояс</label>
       <select id="e_tz">${zones.map((z) => `<option ${z === st.timezone ? "selected" : ""}>${esc(z)}</option>`).join("")}</select>
       <label class="check"><input type="checkbox" id="e_contacts" ${st.reply_to_contacts ? "checked" : ""}> Отвечать людям из моих контактов</label>
@@ -464,6 +472,8 @@ const ACT = {
       settings: {
         working_hours: [+$("#e_h1").value, +$("#e_h2").value],
         timezone: $("#e_tz").value,
+        reply_delay: [+$("#e_d1").value || 0, +$("#e_d2").value || 0],
+        max_reply_chars: +$("#e_max").value || 0,
         reply_to_contacts: $("#e_contacts").checked,
         pause_on_manual: $("#e_pause").checked,
       },
