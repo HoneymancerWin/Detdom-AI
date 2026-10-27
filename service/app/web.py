@@ -80,6 +80,13 @@ async def me(user: dict = Depends(current_user)):
     }
 
 
+@app.post("/api/trial")
+async def trial(user: dict = Depends(consented_user)):
+    if not services.start_trial(user):
+        raise HTTPException(400, "Пробный период уже использован или недоступен")
+    return services.user_view(services.get_user(user["id"]))
+
+
 @app.post("/api/accept")
 async def accept(user: dict = Depends(current_user)):
     services.accept_terms(user["id"])

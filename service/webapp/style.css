@@ -76,6 +76,8 @@ button:disabled { opacity: .35; }
 .btns { display: flex; gap: 8px; margin-top: 12px; }
 .btns > * { flex: 1; }
 
+.card.trial { border-color: rgba(255,255,255,.22); background: linear-gradient(135deg, rgba(255,255,255,.1), rgba(8,8,10,.5)); }
+
 /* документы */
 button.doc { display: flex; align-items: center; gap: 12px; text-align: left; background: rgba(255,255,255,.04);
   color: var(--text); border: 1px solid var(--line); font-weight: 600; margin-top: 8px; }

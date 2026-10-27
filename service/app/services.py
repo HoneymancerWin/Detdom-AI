@@ -28,19 +28,33 @@ def get_user(user_id: int) -> dict | None:
 
 
 def ensure_user(tg: dict) -> dict:
-    """Создаёт пользователя при первом входе и выдаёт пробный период."""
+    """Создаёт пользователя при первом входе. Пробный период включается кнопкой — см. start_trial."""
     user = get_user(tg["id"])
     if user:
         db.ex("UPDATE users SET username=?, first_name=? WHERE id=?",
               tg.get("username") or "", tg.get("first_name") or "", tg["id"])
         return get_user(tg["id"])
-    days = int(db.get_setting("trial_days") or 0)
-    replies = int(db.get_setting("trial_replies") or 0) if days else 0
-    db.ex("INSERT INTO users(id, username, first_name, created_at, plan, expires_at, replies_left) "
-          "VALUES (?, ?, ?, ?, ?, ?, ?)",
-          tg["id"], tg.get("username") or "", tg.get("first_name") or "", now(),
-          "Пробный" if days else "", now() + days * DAY if days else 0, replies)
+    db.ex("INSERT INTO users(id, username, first_name, created_at) VALUES (?, ?, ?, ?)",
+          tg["id"], tg.get("username") or "", tg.get("first_name") or "", now())
     return get_user(tg["id"])
+
+
+def trial_terms() -> tuple[int, int]:
+    days = int(db.get_setting("trial_days") or 0)
+    return days, int(db.get_setting("trial_replies") or 0) if days else 0
+
+
+def trial_available(user: dict) -> bool:
+    return (not is_admin(user["id"]) and not user["trial_used"] and trial_terms()[0] > 0
+            and user["expires_at"] <= now())
+
+
+def start_trial(user: dict) -> bool:
+    if not trial_available(user):
+        return False
+    days, replies = trial_terms()
+    return bool(db.ex("UPDATE users SET plan='Пробный', expires_at=?, replies_left=?, slots=1, trial_used=1, "
+                      "reminded=0 WHERE id=? AND trial_used=0", now() + days * DAY, replies, user["id"]).rowcount)
 
 
 def sub_active(user: dict | None) -> bool:
@@ -110,6 +124,7 @@ def user_view(user: dict) -> dict:
         "replies_left": None if admin else user["replies_left"],
         "is_admin": admin, "active": sub_active(user), "is_banned": bool(user["is_banned"]),
         "needs_consent": not has_consent(user),
+        "trial_available": trial_available(user), "trial": trial_terms(),
     }
 
 

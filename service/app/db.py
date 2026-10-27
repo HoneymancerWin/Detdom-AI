@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, created_at INTEGER,
   is_banned INTEGER DEFAULT 0, plan TEXT DEFAULT '', expires_at INTEGER DEFAULT 0,
   slots INTEGER DEFAULT 1, replies_left INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0,
-  accepted_terms INTEGER DEFAULT 0);
+  accepted_terms INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS accounts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tg_id INTEGER UNIQUE, title TEXT,
   session TEXT DEFAULT '', enabled INTEGER DEFAULT 1, persona TEXT DEFAULT '', persona_name TEXT DEFAULT '',
@@ -97,6 +97,9 @@ def init() -> None:
     columns = {r["name"] for r in q("PRAGMA table_info(users)")}
     if "accepted_terms" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN accepted_terms INTEGER DEFAULT 0")
+    if "trial_used" not in columns:  # раньше пробный выдавался сразу — у таких он уже использован
+        conn.execute("ALTER TABLE users ADD COLUMN trial_used INTEGER DEFAULT 0")
+        conn.execute("UPDATE users SET trial_used=1 WHERE plan!='' OR expires_at>0")
     old = q1("SELECT value FROM settings WHERE key='terms'")
     if old and old["value"].startswith(OLD_TERMS_PREFIX):
         set_setting("terms", DEFAULT_SETTINGS["terms"])

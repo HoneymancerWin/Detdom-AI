@@ -128,9 +128,22 @@ function consentView() {
     </div>`;
 }
 
+function trialCard() {
+  const u = S.user;
+  if (!u.trial_available) return "";
+  const [days, replies] = u.trial;
+  return `
+    <div class="card trial">
+      <h2>🎁 Попробуйте бесплатно</h2>
+      <p class="muted">${days} ${days === 1 ? "день" : days < 5 ? "дня" : "дней"} и ${replies} ответов нейросети без оплаты. Пробный период можно включить один раз.</p>
+      <button data-act="startTrial">Активировать пробный период</button>
+    </div>`;
+}
+
 function homeView() {
   const u = S.user, s = S.settings;
   return `
+    ${trialCard()}
     <div class="card">
       <div class="row"><h2>Привет, ${esc(u.first_name)}!</h2>${u.active ? '<span class="badge ok">активен</span>' : '<span class="badge bad">не активен</span>'}</div>
       <div class="stats">
@@ -283,7 +296,8 @@ function plansView() {
       ${u.is_admin ? `<p>Режим разработчика: всё бесплатно и без лимитов.</p>` : `
         <p>${u.active ? `<span class="badge ok">активен</span> «${esc(u.plan)}» до ${fmtDate(u.expires_at)}` : '<span class="badge bad">не активен</span>'}</p>
         <p class="muted">Аккаунтов: ${u.slots} · ответов осталось: ${u.replies_left}</p>`}
-    </div>`;
+    </div>
+    ${trialCard()}`;
   if (!provs.length) html += `<div class="card muted">Оплата пока не настроена.</div>`;
   html += `
     <div class="card">
@@ -569,6 +583,12 @@ const ACT = {
   },
   consentCheck(el) {
     $("#consent_btn").disabled = !el.checked;
+  },
+  async startTrial() {
+    if (!(await ask("Включить пробный период? Его можно активировать только один раз."))) return;
+    await api("/api/trial", "POST");
+    await load();
+    toast("Пробный период активирован 🎉 Подключите аккаунт");
   },
   async accept() {
     await api("/api/accept", "POST");
