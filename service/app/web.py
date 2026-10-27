@@ -191,6 +191,10 @@ def clean_settings(raw: dict) -> dict:
     if isinstance(delay, list) and len(delay) == 2:
         low, high = (min(max(float(x), 0), 120) for x in delay)
         out["reply_delay"] = [min(low, high), max(low, high)]
+    if "reply_unread" in raw:
+        out["reply_unread"] = bool(raw["reply_unread"])
+    if "unread_hours" in raw:
+        out["unread_hours"] = min(max(int(raw["unread_hours"] or 48), 1), 24 * 30)
     if "max_reply_chars" in raw:
         out["max_reply_chars"] = min(max(int(raw["max_reply_chars"] or 0), 0), 4000)
     for key in ("reply_to_contacts", "pause_on_manual"):

@@ -241,7 +241,7 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, ...a.settings };
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -271,6 +271,10 @@ function editorView() {
       <label>Часовой пояс</label>
       <select id="e_tz">${zones.map((z) => `<option ${z === st.timezone ? "selected" : ""}>${esc(z)}</option>`).join("")}</select>
       <label class="check"><input type="checkbox" id="e_contacts" ${st.reply_to_contacts ? "checked" : ""}> Отвечать людям из моих контактов</label>
+      <label class="check"><input type="checkbox" id="e_unread" ${st.reply_unread ? "checked" : ""}> Отвечать тем, кто уже писал и ждёт ответа (непрочитанные чаты)</label>
+      <label>За сколько последних часов отвечать на непрочитанные</label>
+      <input id="e_unread_h" type="number" min="1" max="720" value="${st.unread_hours}">
+      <p class="muted">Проверяется при запуске аккаунта: после подключения, включения или перезапуска сервера.</p>
       <label class="check"><input type="checkbox" id="e_pause" ${st.pause_on_manual ? "checked" : ""}> Если я сам ответил в чате — нейросеть там замолкает</label>
       <label>Прокси (необязательно, снижает риск блокировки)</label>
       <input id="e_proxy" placeholder="socks5://логин:пароль@хост:порт" value="${esc(a.proxy)}">
@@ -541,6 +545,8 @@ const ACT = {
         max_reply_chars: +$("#e_max").value || 0,
         reply_to_contacts: $("#e_contacts").checked,
         pause_on_manual: $("#e_pause").checked,
+        reply_unread: $("#e_unread").checked,
+        unread_hours: +$("#e_unread_h").value || 48,
       },
     });
     S.accounts = S.accounts.map((x) => (x.id === a.id ? a : x));

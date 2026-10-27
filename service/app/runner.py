@@ -5,7 +5,7 @@ import logging
 import random
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -28,7 +28,8 @@ WEEKDAYS = ["понедельник", "вторник", "среда", "четв�
 PERSONA_TEMPLATE = (Path(__file__).parent / "persona_template.md").read_text(encoding="utf-8")
 DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow",
                             "reply_to_contacts": False, "pause_on_manual": True,
-                            "reply_delay": [0, 0], "max_reply_chars": 0}
+                            "reply_delay": [0, 0], "max_reply_chars": 0,
+                            "reply_unread": True, "unread_hours": 48}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
@@ -156,6 +157,7 @@ class AccountRunner:
         self.client.add_event_handler(self.on_outgoing, events.NewMessage(outgoing=True, func=lambda e: e.is_private))
         db.ex("UPDATE accounts SET status='' WHERE id=?", self.id)
         log.info("Аккаунт %s запущен (%s)", self.id, self.me.first_name)
+        asyncio.create_task(self.answer_unread())
         return True
 
     async def stop(self) -> None:
@@ -185,25 +187,50 @@ class AccountRunner:
         if acc and account_settings(acc)["pause_on_manual"] and get_chat_status(self.id, event.chat_id) == "active":
             set_chat_status(self.id, event.chat_id, "paused")
 
-    async def on_incoming(self, event) -> None:
-        acc = self.account()
+    async def should_answer(self, acc: dict | None, sender, chat_id: int) -> bool:
         if not acc or not acc["enabled"]:
-            return
-        sender = await event.get_sender()
+            return False
         if not isinstance(sender, User) or sender.bot or sender.is_self or sender.id == TELEGRAM_SERVICE_ID:
-            return
+            return False
         if sender.id == await self.main_id(acc["main_username"]):
-            return
+            return False
         if sender.contact and not account_settings(acc)["reply_to_contacts"]:
-            return
-        if get_chat_status(self.id, event.chat_id) != "active":
-            return
-        v = self.version.get(event.chat_id, 0) + 1
-        self.version[event.chat_id] = v
-        asyncio.create_task(self.handle(event.chat_id, v, event.message))
+            return False
+        return get_chat_status(self.id, chat_id) == "active"
 
-    async def handle(self, chat_id: int, v: int, last_msg) -> None:
-        await asyncio.sleep(8)  # ждём, пока клиент допишет серию сообщений
+    def schedule(self, chat_id: int, message, delay: float = 8) -> None:
+        v = self.version.get(chat_id, 0) + 1
+        self.version[chat_id] = v
+        asyncio.create_task(self.handle(chat_id, v, message, delay))
+
+    async def on_incoming(self, event) -> None:
+        if await self.should_answer(self.account(), await event.get_sender(), event.chat_id):
+            self.schedule(event.chat_id, event.message)
+
+    async def answer_unread(self) -> None:
+        """После запуска отвечает тем, кто написал, пока нейросеть была выключена (непрочитанные личные чаты)."""
+        try:
+            acc = self.account()
+            settings = account_settings(acc) if acc else {}
+            if not acc or not settings["reply_unread"]:
+                return
+            since = datetime.now(timezone.utc) - timedelta(hours=settings["unread_hours"])
+            pending = []
+            async for dialog in self.client.iter_dialogs(limit=300):
+                msg = dialog.message
+                if not dialog.is_user or not dialog.unread_count or not msg or msg.out or msg.date < since:
+                    continue
+                if await self.should_answer(acc, dialog.entity, dialog.id):
+                    pending.append((dialog.id, msg))
+            if pending:
+                log.info("Аккаунт %s: отвечаю на непрочитанные чаты — %d", self.id, len(pending))
+            for i, (chat_id, msg) in enumerate(pending):  # не всем сразу: разносим ответы по времени
+                self.schedule(chat_id, msg, delay=10 + i * random.uniform(20, 60))
+        except Exception:
+            log.exception("Аккаунт %s: ошибка при проверке непрочитанных", self.id)
+
+    async def handle(self, chat_id: int, v: int, last_msg, delay: float = 8) -> None:
+        await asyncio.sleep(delay)  # ждём, пока клиент допишет серию сообщений
         if self.version.get(chat_id) != v:
             return
         async with self.locks.setdefault(chat_id, asyncio.Lock()):
