@@ -282,6 +282,7 @@ class AccountRunner:
         answer = await generate(build_system_prompt(acc, tz), history,
                                 max_tokens=max_chars // 2 + 40 if max_chars and not LLM_REASONING_EFFORT else 2048)
         if not answer:
+            log.warning("Аккаунт %s, чат %s: нейросеть не дала ответа (ошибки выше или пустой ответ)", self.id, chat_id)
             return
         match = HANDOFF_RE.search(answer)
         answer = clean_answer(HANDOFF_RE.sub("", answer), acc["persona_name"], max_chars)
