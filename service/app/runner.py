@@ -340,7 +340,7 @@ class Manager:
     async def sync(self) -> None:
         async with self._lock:
             rows = db.q("SELECT a.* FROM accounts a JOIN users u ON u.id=a.user_id "
-                        "WHERE a.enabled=1 AND a.session!='' AND u.is_banned=0")
+                        "WHERE a.enabled=1 AND a.blocked=0 AND a.session!='' AND u.is_banned=0")
             wanted = {r["id"]: r for r in rows if services.sub_active(services.get_user(r["user_id"]))}
             for aid in list(self.runners):
                 r, w = self.runners[aid], wanted.get(aid)

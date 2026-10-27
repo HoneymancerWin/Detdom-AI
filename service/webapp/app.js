@@ -17,6 +17,10 @@ const ask = (msg) => new Promise((res) => (tg?.isVersionAtLeast?.("6.2") ? tg.sh
 let S = null;          // данные пользователя (/api/me)
 let A = null;          // данные админки
 let U = [];            // пользователи в админке
+let M = null;          // аккаунты на проверке
+let modSearch = "";
+let modFlagged = false;
+const modLeads = {};   // id аккаунта -> последние переданные клиенты
 let userSearch = "";
 let tab = "home";
 let editId = null;     // аккаунт, открытый в редакторе
@@ -47,6 +51,7 @@ const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
   accounts: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5h5"/>',
   plans: '<path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/>',
+  mod: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -104,9 +109,9 @@ function render() {
     document.title = s.app_name;
     return;
   }
-  const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, plans: plansView, admin: adminView }[tab]();
+  const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, plans: plansView, mod: modView, admin: adminView }[tab]();
   const tabs = [["home", "Главная"], ["accounts", "Аккаунты"], ["plans", "Тариф"]];
-  if (S.user.is_admin) tabs.push(["admin", "Админ"]);
+  if (S.user.is_admin) tabs.push(["mod", "Проверка"], ["admin", "Админ"]);
   $("#app").innerHTML = `
     ${brand()}
     <main class="view">${view}</main>
@@ -176,6 +181,7 @@ function homeView() {
 }
 
 function accountStatus(a) {
+  if (a.blocked) return "⛔️ отключён администратором" + (a.block_reason ? ": " + esc(a.block_reason) : "");
   if (!a.connected) return "⚠️ " + esc(a.status || "не подключён");
   if (a.status) return "⚠️ " + esc(a.status);
   if (!a.enabled) return "⏸ выключен";
@@ -339,6 +345,45 @@ function plansView() {
   return html;
 }
 
+function modView() {
+  if (!M) return `<div class="card muted">Загрузка…</div>`;
+  const flagged = M.filter((a) => a.flags.length).length;
+  return `
+    <div class="card">
+      <h2>Проверка аккаунтов</h2>
+      <p class="muted">Все подключённые аккаунты пользователей и их промты. ⚠️ — в промте есть слова, на которые стоит обратить внимание (это подсказка, а не доказательство нарушения).</p>
+      <div class="inline" style="margin-top:10px"><input id="mod_search" placeholder="Ник, имя, ID или слово из промта" value="${esc(modSearch)}"><button class="small" style="flex:none" data-act="modFind">Найти</button></div>
+      <label class="check"><input type="checkbox" data-act="modFlag" ${modFlagged ? "checked" : ""}> Только с подозрительными словами</label>
+      <p class="muted">Найдено: ${M.length} · с подсказками ⚠️: ${flagged}</p>
+    </div>
+    ${M.length ? "" : `<div class="card muted">Ничего не найдено.</div>`}
+    ${M.map((a) => `
+      <div class="card">
+        <div class="row">
+          <div><b>${esc(a.title)}</b>
+            <div class="muted">владелец: ${esc(a.owner_name)} ${a.owner_username ? "@" + esc(a.owner_username) : ""} · id ${a.user_id}${a.owner_banned ? " · <span class=\"badge bad\">владелец заблокирован</span>" : ""}</div>
+          </div>
+          ${a.blocked ? '<span class="badge bad">отключён</span>' : a.running ? '<span class="badge ok">работает</span>' : '<span class="badge">не работает</span>'}
+        </div>
+        ${a.flags.length ? `<p class="flags">⚠️ ${a.flags.map(esc).join(", ")}</p>` : ""}
+        <p class="muted">Имя личности: ${esc(a.persona_name || "—")} · передаёт клиентов: ${esc(a.main_username || "—")} · передано клиентов: ${a.leads_count}</p>
+        ${a.blocked && a.block_reason ? `<p class="muted">Причина отключения: ${esc(a.block_reason)}</p>` : ""}
+        <details><summary>Промт</summary><div class="prompt">${esc(a.persona)}</div></details>
+        <details data-act="modLeads" data-id="${a.id}"><summary>Последние переданные клиенты</summary>
+          <div id="leads_${a.id}" class="muted">${modLeads[a.id] ? (modLeads[a.id].length ? modLeads[a.id].map((l) => `<p><b>${esc(l.client)}</b> · ${fmtDate(l.created_at)}<br>${esc(l.summary)}</p>`).join("") : "Пока никого.") : "Загрузка…"}</div>
+        </details>
+        ${a.blocked
+          ? `<div class="btns"><button class="secondary small" data-act="modUnblock" data-id="${a.id}">Разблокировать</button><button class="danger small" data-act="modDelete" data-id="${a.id}">Удалить аккаунт</button></div>`
+          : `<input id="reason_${a.id}" placeholder="Причина отключения (увидит владелец)" style="margin-top:10px">
+             <div class="btns"><button class="secondary small" data-act="modBlock" data-id="${a.id}">Отключить</button><button class="danger small" data-act="modDelete" data-id="${a.id}">Удалить аккаунт</button></div>`}
+      </div>`).join("")}`;
+}
+
+async function loadMod() {
+  M = await api(`/api/admin/accounts?search=${encodeURIComponent(modSearch)}&flagged=${modFlagged}`);
+  render();
+}
+
 function adminView() {
   if (!A) return `<div class="card muted">Загрузка…</div>`;
   const st = A.stats, s = A.settings;
@@ -400,7 +445,7 @@ function adminView() {
 
     <div class="card">
       <h2>Пользователи</h2>
-      <div class="inline"><input id="u_search" placeholder="ID, @ник или имя" value="${esc(userSearch)}"><button class="small" style="flex:0" data-act="searchUsers">Найти</button></div>
+      <div class="inline"><input id="u_search" placeholder="ID, @ник или имя" value="${esc(userSearch)}"><button class="small" style="flex:none" data-act="searchUsers">Найти</button></div>
       ${U.map((x) => `
         <div class="user-row">
           <div class="row"><b>${esc(x.first_name)} ${x.username ? "@" + esc(x.username) : ""}</b><span class="muted">id ${x.id}</span></div>
@@ -475,6 +520,7 @@ const ACT = {
     editId = null;
     render();
     if (tab === "admin") await loadAdmin();
+    if (tab === "mod") await loadMod();
   },
   async connect(el) {
     stopQr();
@@ -589,6 +635,40 @@ const ACT = {
   },
   consentCheck(el) {
     $("#consent_btn").disabled = !el.checked;
+  },
+  async modFind() {
+    modSearch = $("#mod_search").value;
+    await loadMod();
+  },
+  async modFlag(el) {
+    modFlagged = el.checked;
+    await loadMod();
+  },
+  async modLeads(el) {
+    const id = +el.dataset.id;
+    if (modLeads[id]) return;
+    modLeads[id] = await api(`/api/admin/accounts/${id}/leads`);
+    const box = $(`#leads_${id}`);
+    if (box) box.innerHTML = modLeads[id].length
+      ? modLeads[id].map((l) => `<p><b>${esc(l.client)}</b> · ${fmtDate(l.created_at)}<br>${esc(l.summary)}</p>`).join("") : "Пока никого.";
+  },
+  async modBlock(el) {
+    const id = el.dataset.id;
+    if (!(await ask("Отключить этот аккаунт? Нейросеть перестанет на нём работать, владелец получит уведомление."))) return;
+    await api(`/api/admin/accounts/${id}`, "POST", { blocked: true, reason: $(`#reason_${id}`).value });
+    toast("Аккаунт отключён");
+    await loadMod();
+  },
+  async modUnblock(el) {
+    await api(`/api/admin/accounts/${el.dataset.id}`, "POST", { blocked: false });
+    toast("Аккаунт разблокирован");
+    await loadMod();
+  },
+  async modDelete(el) {
+    if (!(await ask("Удалить аккаунт? Сеанс в Telegram будет завершён, настройки удалятся. Это нельзя отменить."))) return;
+    await api(`/api/admin/accounts/${el.dataset.id}`, "DELETE");
+    toast("Аккаунт удалён");
+    await loadMod();
   },
   async startTrial() {
     if (!(await ask("Включить пробный период? Его можно активировать только один раз."))) return;

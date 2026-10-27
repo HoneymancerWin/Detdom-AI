@@ -56,7 +56,19 @@ def account_view(acc: dict) -> dict:
     view["connected"] = bool(acc["session"])
     view["running"] = manager.is_running(acc["id"])
     view["enabled"] = bool(acc["enabled"])
+    view["blocked"] = bool(acc["blocked"])
     return view
+
+
+# Слова-подсказки для проверки промтов: не доказательство нарушения, просто повод посмотреть внимательнее
+FLAG_WORDS = ["номер карт", "реквизит", "перевед", "переведи", "предоплат", "инвест", "заработ", "крипт", "казино",
+              "ставк", "пароль", "код из", "код подтвержд", "смс-код", "наркот", "закладк", "интим", "эскорт", "вирт",
+              "18+", "оружи", "паспорт", "кредит", "займ", "выигр", "розыгрыш", "приз", "доверенн", "срочно перев"]
+
+
+def prompt_flags(text: str) -> list[str]:
+    low = (text or "").lower()
+    return [w for w in FLAG_WORDS if w in low]
 
 
 def own_account(account_id: int, user: dict) -> dict:
@@ -222,6 +234,8 @@ async def update_account(account_id: int, body: AccountIn, user: dict = Depends(
         current = json.loads(acc["settings"] or "{}")
         fields["settings"] = json.dumps({**current, **clean_settings(fields["settings"])})
     if "enabled" in fields:
+        if fields["enabled"] and acc["blocked"]:
+            raise HTTPException(403, f"Аккаунт отключён администратором: {acc['block_reason'] or 'нарушение правил'}")
         fields["enabled"] = int(fields["enabled"])
     db.update("accounts", account_id, fields)
     manager.kick()
@@ -373,6 +387,66 @@ async def admin_reset_background(_: dict = Depends(current_admin)):
     for old in UPLOADS.glob("background_*"):
         old.unlink()
     db.set_setting("background", db.DEFAULT_SETTINGS["background"])
+    return {"ok": True}
+
+
+# ---------- проверка аккаунтов (модерация) ----------
+
+class ModerateIn(BaseModel):
+    blocked: bool
+    reason: str = ""
+
+
+@app.get("/api/admin/accounts")
+async def admin_accounts(search: str = "", flagged: bool = False, _: dict = Depends(current_admin)):
+    like = f"%{search.strip().lstrip('@')}%"
+    rows = db.q("SELECT a.*, u.username AS owner_username, u.first_name AS owner_name, u.is_banned AS owner_banned, "
+                "(SELECT COUNT(*) FROM leads l WHERE l.account_id=a.id) AS leads_count "
+                "FROM accounts a JOIN users u ON u.id=a.user_id "
+                "WHERE a.title LIKE ? OR u.username LIKE ? OR u.first_name LIKE ? OR CAST(a.user_id AS TEXT) LIKE ? "
+                "OR a.persona LIKE ? ORDER BY a.created_at DESC LIMIT 200", like, like, like, like, like)
+    out = []
+    for r in rows:
+        view = account_view(r)
+        view["flags"] = prompt_flags(r["persona"])
+        if not flagged or view["flags"]:
+            out.append(view)
+    return out
+
+
+@app.get("/api/admin/accounts/{account_id}/leads")
+async def admin_account_leads(account_id: int, _: dict = Depends(current_admin)):
+    return db.q("SELECT client, summary, created_at FROM leads WHERE account_id=? ORDER BY id DESC LIMIT 20", account_id)
+
+
+@app.post("/api/admin/accounts/{account_id}")
+async def admin_moderate_account(account_id: int, body: ModerateIn, _: dict = Depends(current_admin)):
+    acc = db.q1("SELECT * FROM accounts WHERE id=?", account_id)
+    if not acc:
+        raise HTTPException(404, "Аккаунт не найден")
+    reason = body.reason.strip()[:300]
+    if body.blocked:
+        db.ex("UPDATE accounts SET blocked=1, block_reason=?, enabled=0 WHERE id=?", reason, account_id)
+        await bot.notify(acc["user_id"], f"⛔️ Аккаунт «{acc['title']}» отключён администратором за нарушение правил."
+                                         + (f"\nПричина: {reason}" if reason else "")
+                                         + "\nЕсли это ошибка, напишите в поддержку.")
+    else:
+        db.ex("UPDATE accounts SET blocked=0, block_reason='' WHERE id=?", account_id)
+        await bot.notify(acc["user_id"], f"✅ Аккаунт «{acc['title']}» снова доступен. Включите нейросеть в приложении.")
+    manager.kick()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/accounts/{account_id}")
+async def admin_delete_account(account_id: int, _: dict = Depends(current_admin)):
+    acc = db.q1("SELECT * FROM accounts WHERE id=?", account_id)
+    if not acc:
+        raise HTTPException(404, "Аккаунт не найден")
+    if acc["session"]:
+        await manager.remove(acc)
+    db.ex("DELETE FROM accounts WHERE id=?", account_id)
+    db.ex("DELETE FROM chats WHERE account_id=?", account_id)
+    await bot.notify(acc["user_id"], f"⛔️ Аккаунт «{acc['title']}» удалён администратором за нарушение правил.")
     return {"ok": True}
 
 

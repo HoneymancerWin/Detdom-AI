@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS accounts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tg_id INTEGER UNIQUE, title TEXT,
   session TEXT DEFAULT '', enabled INTEGER DEFAULT 1, persona TEXT DEFAULT '', persona_name TEXT DEFAULT '',
   main_username TEXT DEFAULT '', settings TEXT DEFAULT '{}', proxy TEXT DEFAULT '',
-  status TEXT DEFAULT '', created_at INTEGER);
+  status TEXT DEFAULT '', created_at INTEGER, blocked INTEGER DEFAULT 0, block_reason TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS chats(
   account_id INTEGER, chat_id INTEGER, status TEXT, PRIMARY KEY(account_id, chat_id));
 CREATE TABLE IF NOT EXISTS plans(
@@ -100,6 +100,18 @@ def init() -> None:
     if "trial_used" not in columns:  # раньше пробный выдавался сразу — у таких он уже использован
         conn.execute("ALTER TABLE users ADD COLUMN trial_used INTEGER DEFAULT 0")
         conn.execute("UPDATE users SET trial_used=1 WHERE plan!='' OR expires_at>0")
+    acc_columns = {r["name"] for r in q("PRAGMA table_info(accounts)")}
+    if "blocked" not in acc_columns:
+        conn.execute("ALTER TABLE accounts ADD COLUMN blocked INTEGER DEFAULT 0")
+        conn.execute("ALTER TABLE accounts ADD COLUMN block_reason TEXT DEFAULT ''")
+    legal_updated = False
+    for key in ("terms", "privacy"):  # нетронутая прошлая редакция — обновляем на текущую
+        row = q1("SELECT value FROM settings WHERE key=?", key)
+        if row and row["value"] == (LEGAL / f"prev_{key}.txt").read_text(encoding="utf-8"):
+            set_setting(key, DEFAULT_SETTINGS[key])
+            legal_updated = True
+    if legal_updated:
+        set_setting("terms_version", str(int(get_setting("terms_version") or 1) + 1))
     old = q1("SELECT value FROM settings WHERE key='terms'")
     if old and old["value"].startswith(OLD_TERMS_PREFIX):
         set_setting("terms", DEFAULT_SETTINGS["terms"])
