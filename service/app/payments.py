@@ -59,8 +59,8 @@ class XRocket:
     base = "https://pay.api.xrocket.exchange/api/v1"
 
     def __init__(self, token: str):
-        self.headers = {"Authorization": f"Bearer {token}", "Rocket-Pay-Key": token,
-                        "User-Agent": "Kinderheim/1.0", "Accept": "application/json"}
+        self.headers = {"Authorization": f"Bearer {token}", "User-Agent": "Kinderheim/1.0",
+                        "Accept": "application/json"}
 
     @staticmethod
     def _unwrap(r: dict) -> dict:
@@ -68,8 +68,8 @@ class XRocket:
 
     async def create(self, amount: float, description: str, payload: str) -> tuple[str, str]:
         async with httpx.AsyncClient(timeout=20) as c:
-            resp = await c.post(f"{self.base}/invoice", headers=self.headers, json={
-                "priceAmount": f"{amount:.2f}", "priceCurrency": "USDT",
+            resp = await c.post(f"{self.base}/invoices", headers=self.headers, json={
+                "priceAmount": f"{amount:.2f}", "priceCurrency": "USDT", "numPayments": 1,
                 "description": description[:500], "clientInvoiceId": payload, "expiresIn": INVOICE_TTL,
             })
         r = self._unwrap(_json(resp, "xRocket"))
