@@ -82,7 +82,7 @@ if grep -q '^LLM_BASE_URL=http://127.0.0.1:11434' "$ENV_FILE"; then
       rm -f /swapfile
     fi
   fi
-  if ! command -v ollama >/dev/null; then
+  if ! command -v ollama >/dev/null || [ ! -f /etc/systemd/system/ollama.service ]; then
     apt-get install -y -q zstd
     curl -fsSL https://ollama.com/install.sh | sh
   fi
