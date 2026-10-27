@@ -10,6 +10,7 @@ import random
 import re
 import string
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -17,18 +18,25 @@ BASE = "https://my.telegram.org"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                   "Chrome/124.0 Safari/537.36",
-    "Origin": BASE,
-    "X-Requested-With": "XMLHttpRequest",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "Accept-Language": "en-US,en;q=0.9",
 }
+AJAX = {"Origin": BASE, "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}
 
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 def request(path: str, data: dict | None = None, referer: str = "/") -> str:
     body = urllib.parse.urlencode(data).encode() if data is not None else None
-    req = urllib.request.Request(BASE + path, data=body, headers={**HEADERS, "Referer": BASE + referer})
-    with opener.open(req, timeout=30) as r:
-        return r.read().decode("utf-8", "replace")
+    headers = {**HEADERS, **(AJAX if data is not None else {}), "Referer": BASE + referer}
+    req = urllib.request.Request(BASE + path, data=body, headers=headers)
+    try:
+        with opener.open(req, timeout=30) as r:
+            return r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", "replace").strip()
+        sys.exit(f"my.telegram.org ответил ошибкой {e.code} на {path}: {html.unescape(text)[:500] or 'пустой ответ'}")
 
 
 def find_keys(page: str) -> tuple[str, str] | None:
@@ -38,6 +46,7 @@ def find_keys(page: str) -> tuple[str, str] | None:
 
 
 def main() -> None:
+    request("/auth")  # получаем cookie, как обычный браузер
     phone = input("Номер телефона Telegram (с +, например +79001234567): ").strip().replace(" ", "")
     answer = request("/auth/send_password", {"phone": phone}, "/auth")
     try:
