@@ -55,6 +55,16 @@ def max_accounts(user: dict) -> int:
     return 1000 if is_admin(user["id"]) else user["slots"]
 
 
+def max_slots_per_user() -> int:
+    return max(int(db.get_setting("max_slots_per_user") or 5), 1)
+
+
+def server_full() -> bool:
+    """Общий лимит подключённых аккаунтов на сервере (админы не считаются)."""
+    total = db.q1("SELECT COUNT(*) AS n FROM accounts WHERE session!=''")["n"]
+    return total >= int(db.get_setting("max_total_accounts") or 60)
+
+
 def used_accounts(user_id: int) -> int:
     return db.q1("SELECT COUNT(*) AS n FROM accounts WHERE user_id=? AND session!=''", user_id)["n"]
 

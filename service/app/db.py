@@ -57,7 +57,9 @@ DEFAULT_SETTINGS = {
         "Подключаю нейросеть к вашему Telegram-аккаунту: она общается с клиентами по вашему сценарию "
         "и передаёт вам готовых клиентов.\n\nОткрывайте приложение 👇"
     ),
-    "slot_price": "3",
+    "slot_price": "8",
+    "max_slots_per_user": "5",
+    "max_total_accounts": "60",
     "slot_replies_30d": "8000",
     "trial_days": "1",
     "trial_replies": "50",
@@ -72,13 +74,17 @@ DEFAULT_SETTINGS = {
     "background": "/bg.jpg",
 }
 
+# Первые цены — если в базе всё ещё они, заменяем на новые
+OLD_DEFAULT_PLANS = [("1 день", 1, 1.5, 300), ("7 дней", 7, 9.0, 2000), ("15 дней", 15, 18.0, 4000),
+                     ("30 дней", 30, 35.0, 8000), ("90 дней", 90, 90.0, 24000), ("1 год", 365, 299.0, 100000)]
+
 DEFAULT_PLANS = [
-    ("1 день", 1, 1.5, 300),
-    ("7 дней", 7, 9, 2000),
-    ("15 дней", 15, 18, 4000),
-    ("30 дней", 30, 35, 8000),
-    ("90 дней", 90, 90, 24000),
-    ("1 год", 365, 299, 100000),
+    ("1 день", 1, 2, 300),
+    ("7 дней", 7, 12, 2000),
+    ("15 дней", 15, 22, 4000),
+    ("30 дней", 30, 40, 8000),
+    ("90 дней", 90, 105, 24000),
+    ("1 год", 365, 390, 100000),
 ]
 
 
@@ -100,6 +106,11 @@ def init() -> None:
             set_setting(key, DEFAULT_SETTINGS[key])
     for key, value in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (key, value))
+    current = [(r["title"], r["days"], r["price"], r["replies"]) for r in q("SELECT * FROM plans ORDER BY sort, days")]
+    if current == OLD_DEFAULT_PLANS:
+        ex("DELETE FROM plans")
+    if get_setting("slot_price") == "3":
+        set_setting("slot_price", DEFAULT_SETTINGS["slot_price"])
     if not q1("SELECT id FROM plans LIMIT 1"):
         for sort, (title, days, price, replies) in enumerate(DEFAULT_PLANS):
             ex("INSERT INTO plans(title, days, price, replies, sort) VALUES (?, ?, ?, ?, ?)",

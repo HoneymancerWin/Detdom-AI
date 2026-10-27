@@ -17,7 +17,7 @@ from .security import check_init_data
 app = FastAPI(title="Kinderheim AI", docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_SETTINGS = ["app_name", "app_tagline", "app_description", "support", "logo", "slot_price",
-                   "slot_replies_30d", "pay_help", "background"]
+                   "slot_replies_30d", "pay_help", "background", "max_slots_per_user"]
 LEGAL_PAGES = {"terms": "Пользовательское соглашение", "privacy": "Политика конфиденциальности"}
 LEGAL_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} — {app}</title>
@@ -101,6 +101,8 @@ async def legal_page(request: Request):
 def _can_add(user: dict) -> None:
     if not services.sub_active(user):
         raise HTTPException(402, "Нужен активный тариф")
+    if not services.is_admin(user["id"]) and services.server_full():
+        raise HTTPException(503, "Сейчас нет свободных мест на сервере. Попробуйте позже или напишите в поддержку")
 
 
 async def _login_call(coro):
@@ -249,7 +251,9 @@ async def buy(body: BuyIn, user: dict = Depends(consented_user)):
     plan = db.q1("SELECT * FROM plans WHERE id=? AND active=1", body.plan_id)
     if not plan:
         raise HTTPException(404, "Тариф не найден")
-    slots = min(max(body.slots, 1), 20)
+    slots = min(max(body.slots, 1), services.max_slots_per_user())
+    if not services.used_accounts(user["id"]) and services.server_full():
+        raise HTTPException(503, "Сейчас нет свободных мест на сервере. Попробуйте позже или напишите в поддержку")
     amount = services.plan_price(plan, slots)
     name = db.get_setting("app_name")
     return await _invoice(user, body.provider, kind="plan", title=plan["title"], days=plan["days"],
@@ -261,6 +265,10 @@ async def buy(body: BuyIn, user: dict = Depends(consented_user)):
 async def buy_slot(body: SlotIn, user: dict = Depends(consented_user)):
     if user["expires_at"] <= services.now():
         raise HTTPException(400, "Сначала оформите тариф")
+    if user["slots"] >= services.max_slots_per_user():
+        raise HTTPException(400, f"Максимум аккаунтов на одного пользователя — {services.max_slots_per_user()}")
+    if services.server_full():
+        raise HTTPException(503, "Сейчас нет свободных мест на сервере. Попробуйте позже или напишите в поддержку")
     amount, replies = services.slot_offer(user)
     name = db.get_setting("app_name")
     return await _invoice(user, body.provider, kind="slot", title="Доп. аккаунт", days=0, replies=replies,

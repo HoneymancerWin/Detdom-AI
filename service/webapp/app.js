@@ -37,6 +37,8 @@ const SETTINGS_GROUPS = [
     ["welcome_text", "Приветствие на /start", "area"]]],
   ["Цены и пробный период", [["slot_price", "Доп. аккаунт, $ за 30 дней"], ["slot_replies_30d", "Ответов на доп. аккаунт за 30 дней"],
     ["trial_days", "Пробный период, дней (0 = без пробного)"], ["trial_replies", "Ответов в пробном периоде"]]],
+  ["Ограничения (защита сервера)", [["max_slots_per_user", "Максимум аккаунтов на одного пользователя"],
+    ["max_total_accounts", "Максимум аккаунтов на весь сервер (сейчас: 2 CPU / 4 ГБ — примерно 60)"]]],
   ["Тексты", [["pay_help", "Как оплатить картой РФ", "area"]]],
   ["Документы", [["terms", "Пользовательское соглашение", "legal"], ["privacy", "Политика конфиденциальности", "legal"]]],
 ];
@@ -538,7 +540,7 @@ const ACT = {
     await load();
   },
   slots(el) {
-    slots = Math.min(20, Math.max(1, slots + +el.dataset.d));
+    slots = Math.min(+S.settings.max_slots_per_user || 5, Math.max(1, slots + +el.dataset.d));
     render();
   },
   prov(el) {

@@ -153,6 +153,8 @@ async def _finish(user_id: int, flow: Flow, keep_flow: bool = False) -> dict:
             raise LoginError("Этот аккаунт уже подключён другим пользователем")
         if not (existing and existing["session"]) and services.used_accounts(user_id) >= services.max_accounts(user):
             raise LoginError("Все слоты заняты — докупите аккаунт в разделе «Тариф»")
+        if not existing and not services.is_admin(user_id) and services.server_full():
+            raise LoginError("Сейчас нет свободных мест на сервере. Попробуйте позже или напишите в поддержку")
     except LoginError:
         await flow.client.log_out()
         if not keep_flow:
