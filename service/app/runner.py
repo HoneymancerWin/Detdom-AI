@@ -16,7 +16,7 @@ from telethon.tl.types import User
 
 from . import db, services
 from .bot import notify
-from .config import API_HASH, API_ID
+from .config import API_HASH, API_ID, LLM_REASONING_EFFORT
 from .llm import generate
 from .security import decrypt
 
@@ -236,7 +236,7 @@ class AccountRunner:
         history = await self.load_history(chat_id)
         max_chars = settings["max_reply_chars"]
         answer = await generate(build_system_prompt(acc, tz), history,
-                                max_tokens=max_chars // 2 + 40 if max_chars else 600)
+                                max_tokens=max_chars // 2 + 40 if max_chars and not LLM_REASONING_EFFORT else 2048)
         if not answer:
             return
         match = HANDOFF_RE.search(answer)
