@@ -188,15 +188,27 @@ class AccountRunner:
             set_chat_status(self.id, event.chat_id, "paused")
 
     async def should_answer(self, acc: dict | None, sender, chat_id: int) -> bool:
-        if not acc or not acc["enabled"]:
-            return False
         if not isinstance(sender, User) or sender.bot or sender.is_self or sender.id == TELEGRAM_SERVICE_ID:
             return False
-        if sender.id == await self.main_id(acc["main_username"]):
+        name = f"@{sender.username}" if sender.username else (sender.first_name or str(sender.id))
+        reason = None
+        if not acc or not acc["enabled"]:
+            reason = "нейросеть выключена для аккаунта"
+        elif sender.id == await self.main_id(acc["main_username"]):
+            reason = "это ваш основной аккаунт"
+        elif sender.contact and not account_settings(acc)["reply_to_contacts"]:
+            reason = "собеседник в ваших контактах (включите «Отвечать людям из моих контактов»)"
+        else:
+            status = get_chat_status(self.id, chat_id)
+            if status == "paused":
+                reason = "чат на паузе: вы писали в нём сами. Напишите в этом чате /ai on"
+            elif status == "handed_off":
+                reason = "клиент уже передан на основной аккаунт. Напишите в этом чате /ai on"
+        if reason:
+            log.info("Аккаунт %s, %s: не отвечаю — %s", self.id, name, reason)
             return False
-        if sender.contact and not account_settings(acc)["reply_to_contacts"]:
-            return False
-        return get_chat_status(self.id, chat_id) == "active"
+        log.info("Аккаунт %s, %s: новое сообщение, отвечу", self.id, name)
+        return True
 
     def schedule(self, chat_id: int, message, delay: float = 8) -> None:
         v = self.version.get(chat_id, 0) + 1
@@ -218,7 +230,8 @@ class AccountRunner:
             pending = []
             async for dialog in self.client.iter_dialogs(limit=300):
                 msg = dialog.message
-                if not dialog.is_user or not dialog.unread_count or not msg or msg.out or msg.date < since:
+                unread = dialog.unread_count or getattr(dialog.dialog, "unread_mark", False)
+                if not dialog.is_user or not unread or not msg or msg.out or msg.date < since:
                     continue
                 if await self.should_answer(acc, dialog.entity, dialog.id):
                     pending.append((dialog.id, msg))
