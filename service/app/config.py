@@ -26,6 +26,8 @@ API_HASH = _required("API_HASH")
 LLM_API_KEY = _required("LLM_API_KEY")
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "nousresearch/hermes-4-70b")
+# Для моделей с «размышлением» (например Gemini 2.5): none — отвечать сразу, без долгих раздумий
+LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "").strip()
 
 WEBAPP_URL = _required("WEBAPP_URL").rstrip("/")
 SECRET_KEY = _required("SECRET_KEY")

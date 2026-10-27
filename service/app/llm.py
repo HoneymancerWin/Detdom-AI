@@ -4,7 +4,7 @@ import re
 
 from openai import AsyncOpenAI
 
-from .config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL
+from .config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_REASONING_EFFORT
 
 log = logging.getLogger("llm")
 client = AsyncOpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
@@ -17,6 +17,7 @@ async def generate(system: str, history: list[dict], temperature: float = 0.8, m
             r = await client.chat.completions.create(
                 model=LLM_MODEL, temperature=temperature, max_tokens=max_tokens,
                 messages=[{"role": "system", "content": system}, *history],
+                **({"reasoning_effort": LLM_REASONING_EFFORT} if LLM_REASONING_EFFORT else {}),
             )
             return THINK_RE.sub("", r.choices[0].message.content or "").strip()
         except Exception as e:
