@@ -41,6 +41,22 @@ def fields(s, indent="  ", depth=0):
             fields(prop, indent + "  ", depth + 1)
 
 
+import sys
+
+if "--short" in sys.argv:
+    print("Серверы:", [x.get("url") for x in spec.get("servers", [])])
+    print("Авторизация:", list(spec.get("components", {}).get("securitySchemes", {}).items())[:3])
+    for path, ops in spec.get("paths", {}).items():
+        if "invoice" in path.lower():
+            print(path, "->", ", ".join(m.upper() for m in ops if m in ("get", "post", "put", "patch", "delete")))
+    for path, ops in spec.get("paths", {}).items():
+        if "invoice" in path.lower() and "post" in ops:
+            body = ops["post"].get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema")
+            print(f"\nPOST {path}, тело:")
+            if body:
+                fields(body, "  ", 2)
+    sys.exit()
+
 print("Авторизация:", json.dumps(spec.get("components", {}).get("securitySchemes", {}), ensure_ascii=False))
 for path in ("/api/v1/invoice", "/api/v1/invoices"):
     for method, op in spec.get("paths", {}).get(path, {}).items():
