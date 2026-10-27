@@ -54,30 +54,38 @@ def _json(r: httpx.Response, name: str) -> dict:
 
 
 class XRocket:
+    """Новое API xRocket Pay (pay.api.xrocket.exchange), токен из @xrocket → /api → Api Token."""
     title = "xRocket"
-    base = "https://pay.xrocket.tg"
+    base = "https://pay.api.xrocket.exchange/api/v1"
 
     def __init__(self, token: str):
-        self.headers = {"Rocket-Pay-Key": token}
+        self.headers = {"Authorization": f"Bearer {token}", "Rocket-Pay-Key": token,
+                        "User-Agent": "Kinderheim/1.0", "Accept": "application/json"}
+
+    @staticmethod
+    def _unwrap(r: dict) -> dict:
+        return r["data"] if isinstance(r.get("data"), dict) else r
 
     async def create(self, amount: float, description: str, payload: str) -> tuple[str, str]:
         async with httpx.AsyncClient(timeout=20) as c:
-            r = _json(await c.post(f"{self.base}/tg-invoices", headers=self.headers, json={
-                "amount": round(amount, 2), "currency": "USDT", "numPayments": 1,
-                "description": description[:1000], "payload": payload, "expiredIn": INVOICE_TTL,
-            }), "xRocket")
-        if not r.get("success"):
-            raise PaymentError(f"xRocket: {r.get('message') or r.get('errors') or r}"[:300])
-        return str(r["data"]["id"]), r["data"]["link"]
+            resp = await c.post(f"{self.base}/invoice", headers=self.headers, json={
+                "priceAmount": f"{amount:.2f}", "priceCurrency": "USDT",
+                "description": description[:500], "clientInvoiceId": payload, "expiresIn": INVOICE_TTL,
+            })
+        r = self._unwrap(_json(resp, "xRocket"))
+        if resp.status_code >= 400 or "id" not in r:
+            detail = r.get("detail") or r.get("message") or r.get("errors") or r
+            raise PaymentError(f"xRocket {resp.status_code}: {detail}"[:300])
+        links = r.get("links") or {}
+        link = links.get("telegramBotLink") or links.get("telegramMiniAppLink") or links.get("webLink")
+        return str(r["id"]), link
 
     async def statuses(self, ids: list[str]) -> dict[str, str]:
-        out = {}
         async with httpx.AsyncClient(timeout=20) as c:
-            for i in ids:
-                r = _json(await c.get(f"{self.base}/tg-invoices/{i}", headers=self.headers), "xRocket")
-                if r.get("success"):
-                    out[i] = r["data"]["status"]
-        return out
+            resp = await c.get(f"{self.base}/invoices", headers=self.headers,
+                               params={"ids": ",".join(ids), "limit": 100})
+        r = self._unwrap(_json(resp, "xRocket"))
+        return {str(i["id"]): i["status"] for i in r.get("items", [])}
 
 
 PROVIDERS = {}
