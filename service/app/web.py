@@ -100,7 +100,7 @@ async def trial(user: dict = Depends(consented_user)):
 
 
 @app.get("/api/leads")
-async def leads(user: dict = Depends(consented_user)):
+async def leads(user: dict = Depends(current_admin)):
     rows = db.q("SELECT l.*, a.title AS account_title FROM leads l LEFT JOIN accounts a ON a.id=l.account_id "
                 "WHERE l.user_id=? ORDER BY l.id DESC LIMIT 100", user["id"])
     return {"leads": [reports.lead_view(r) for r in rows], "report_chat": bool(user["report_chat_id"])}

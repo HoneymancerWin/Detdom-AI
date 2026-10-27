@@ -112,8 +112,9 @@ function render() {
     return;
   }
   const view = tab === "accounts" && editId ? editorView() : { home: homeView, accounts: accountsView, leads: leadsView, plans: plansView, mod: modView, admin: adminView }[tab]();
-  const tabs = [["home", "Главная"], ["accounts", "Аккаунты"], ["leads", "Клиенты"], ["plans", "Тариф"]];
-  if (S.user.is_admin) tabs.push(["mod", "Проверка"], ["admin", "Админ"]);
+  const tabs = S.user.is_admin
+    ? [["home", "Главная"], ["accounts", "Аккаунты"], ["leads", "Клиенты"], ["plans", "Тариф"], ["mod", "Проверка"], ["admin", "Админ"]]
+    : [["home", "Главная"], ["accounts", "Аккаунты"], ["plans", "Тариф"]];
   $("#app").innerHTML = `
     ${brand()}
     <main class="view">${view}</main>
