@@ -29,7 +29,7 @@ PERSONA_TEMPLATE = (Path(__file__).parent / "persona_template.md").read_text(enc
 DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow",
                             "reply_to_contacts": False, "pause_on_manual": True,
                             "reply_delay": [0, 0], "max_reply_chars": 0,
-                            "reply_unread": True, "unread_hours": 48}
+                            "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
@@ -56,12 +56,18 @@ def make_client(session: str, proxy: str | None) -> TelegramClient:
 
 
 def get_chat_status(account_id: int, chat_id: int) -> str:
-    row = db.q1("SELECT status FROM chats WHERE account_id=? AND chat_id=?", account_id, chat_id)
-    return row["status"] if row else "active"
+    """active — отвечает; paused — вы писали сами, временная пауза; off — выключено /ai off; handed_off — передан."""
+    row = db.q1("SELECT status, paused_until FROM chats WHERE account_id=? AND chat_id=?", account_id, chat_id)
+    if not row:
+        return "active"
+    if row["status"] == "paused" and row["paused_until"] and services.now() >= row["paused_until"]:
+        return "active"
+    return row["status"]
 
 
-def set_chat_status(account_id: int, chat_id: int, status: str) -> None:
-    db.ex("INSERT OR REPLACE INTO chats VALUES (?, ?, ?)", account_id, chat_id, status)
+def set_chat_status(account_id: int, chat_id: int, status: str, paused_until: int = 0) -> None:
+    db.ex("INSERT OR REPLACE INTO chats(account_id, chat_id, status, paused_until) VALUES (?, ?, ?, ?)",
+          account_id, chat_id, status, paused_until)
 
 
 def build_system_prompt(acc: dict, tz: ZoneInfo) -> str:
@@ -180,7 +186,7 @@ class AccountRunner:
             return
         cmd = (event.raw_text or "").strip().lower()
         if cmd in ("/ai off", "/ai on"):
-            set_chat_status(self.id, event.chat_id, "paused" if cmd == "/ai off" else "active")
+            set_chat_status(self.id, event.chat_id, "off" if cmd == "/ai off" else "active")
             await event.delete()
             return
         if cmd == "/ai report":
@@ -188,8 +194,12 @@ class AccountRunner:
             await self.send_report(event.chat_id)
             return
         acc = self.account()
-        if acc and account_settings(acc)["pause_on_manual"] and get_chat_status(self.id, event.chat_id) == "active":
-            set_chat_status(self.id, event.chat_id, "paused")
+        if not acc or get_chat_status(self.id, event.chat_id) not in ("active", "paused"):
+            return
+        settings = account_settings(acc)
+        if settings["pause_on_manual"]:  # каждое ваше сообщение продлевает паузу
+            minutes = int(settings["manual_pause_minutes"] or 0)
+            set_chat_status(self.id, event.chat_id, "paused", services.now() + minutes * 60 if minutes else 0)
 
     async def should_answer(self, acc: dict | None, sender, chat_id: int) -> bool:
         if not isinstance(sender, User) or sender.bot or sender.is_self or sender.id == TELEGRAM_SERVICE_ID:
@@ -205,7 +215,9 @@ class AccountRunner:
         else:
             status = get_chat_status(self.id, chat_id)
             if status == "paused":
-                reason = "чат на паузе: вы писали в нём сами. Напишите в этом чате /ai on"
+                reason = "вы писали в этом чате сами — пауза. Вернуть сразу: /ai on в этом чате"
+            elif status == "off":
+                reason = "в этом чате нейросеть выключена командой /ai off. Включить: /ai on"
             elif status == "handed_off":
                 reason = "клиент уже передан на основной аккаунт. Напишите в этом чате /ai on"
         if reason:

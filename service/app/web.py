@@ -214,6 +214,8 @@ def clean_settings(raw: dict) -> dict:
         out["reply_unread"] = bool(raw["reply_unread"])
     if "unread_hours" in raw:
         out["unread_hours"] = min(max(int(raw["unread_hours"] or 48), 1), 24 * 30)
+    if "manual_pause_minutes" in raw:
+        out["manual_pause_minutes"] = min(max(int(raw["manual_pause_minutes"] or 0), 0), 60 * 24 * 7)
     if "max_reply_chars" in raw:
         out["max_reply_chars"] = min(max(int(raw["max_reply_chars"] or 0), 0), 4000)
     for key in ("reply_to_contacts", "pause_on_manual"):

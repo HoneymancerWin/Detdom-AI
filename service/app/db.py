@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS accounts(
   main_username TEXT DEFAULT '', settings TEXT DEFAULT '{}', proxy TEXT DEFAULT '',
   status TEXT DEFAULT '', created_at INTEGER, blocked INTEGER DEFAULT 0, block_reason TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS chats(
-  account_id INTEGER, chat_id INTEGER, status TEXT, PRIMARY KEY(account_id, chat_id));
+  account_id INTEGER, chat_id INTEGER, status TEXT, paused_until INTEGER DEFAULT 0,
+  PRIMARY KEY(account_id, chat_id));
 CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, days INTEGER, price REAL, replies INTEGER,
   sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1);
@@ -103,6 +104,9 @@ def init() -> None:
         conn.execute("UPDATE users SET trial_used=1 WHERE plan!='' OR expires_at>0")
     if "report_chat_id" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN report_chat_id INTEGER DEFAULT 0")
+    if "paused_until" not in {r["name"] for r in q("PRAGMA table_info(chats)")}:
+        conn.execute("ALTER TABLE chats ADD COLUMN paused_until INTEGER DEFAULT 0")
+        conn.execute("UPDATE chats SET paused_until=1 WHERE status='paused'")  # старые бессрочные паузы снимаем
     lead_columns = {r["name"] for r in q("PRAGMA table_info(leads)")}
     for col, kind in (("details", "TEXT DEFAULT ''"), ("msg_count", "INTEGER DEFAULT 0"), ("started_at", "INTEGER DEFAULT 0")):
         if col not in lead_columns:

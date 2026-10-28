@@ -250,7 +250,7 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, ...a.settings };
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -284,7 +284,9 @@ function editorView() {
       <label>За сколько последних часов отвечать на непрочитанные</label>
       <input id="e_unread_h" type="number" min="1" max="720" value="${st.unread_hours}">
       <p class="muted">Проверяется при запуске аккаунта: после подключения, включения или перезапуска сервера.</p>
-      <label class="check"><input type="checkbox" id="e_pause" ${st.pause_on_manual ? "checked" : ""}> Если я сам ответил в чате — нейросеть там замолкает</label>
+      <label class="check"><input type="checkbox" id="e_pause" ${st.pause_on_manual ? "checked" : ""}> Если я сам написал в чате — нейросеть там ненадолго замолкает</label>
+      <label>На сколько минут замолкать после вашего сообщения (0 — пока не напишете /ai on)</label>
+      <input id="e_pause_min" type="number" min="0" max="10080" value="${st.manual_pause_minutes}">
       <label>Прокси (необязательно, снижает риск блокировки)</label>
       <input id="e_proxy" placeholder="socks5://логин:пароль@хост:порт" value="${esc(a.proxy)}">
 
@@ -292,7 +294,7 @@ function editorView() {
       <button class="danger" style="margin-top:8px" data-act="remove">Отключить и удалить аккаунт</button>
       <details style="margin-top:10px">
         <summary>Команды в чате с клиентом</summary>
-        <p class="muted">Напишите в чате с клиентом с этого аккаунта: <b>/ai off</b> — выключить нейросеть в этом чате, <b>/ai on</b> — включить снова (в том числе после передачи клиента). Команда сразу удаляется.</p>
+        <p class="muted">Напишите в чате с клиентом с этого аккаунта: <b>/ai off</b> — выключить нейросеть в этом чате насовсем, <b>/ai on</b> — включить снова (в том числе после паузы или передачи клиента), <b>/ai report</b> — карточка клиента. Команда сразу удаляется.</p>
       </details>
     </div>`;
 }
@@ -621,6 +623,7 @@ const ACT = {
         max_reply_chars: +$("#e_max").value || 0,
         reply_to_contacts: $("#e_contacts").checked,
         pause_on_manual: $("#e_pause").checked,
+        manual_pause_minutes: +$("#e_pause_min").value || 0,
         reply_unread: $("#e_unread").checked,
         unread_hours: +$("#e_unread_h").value || 48,
       },
