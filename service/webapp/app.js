@@ -250,7 +250,7 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", ...a.settings };
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -284,9 +284,11 @@ function editorView() {
       <label>За сколько последних часов отвечать на непрочитанные</label>
       <input id="e_unread_h" type="number" min="1" max="720" value="${st.unread_hours}">
       <p class="muted">Проверяется при запуске аккаунта: после подключения, включения или перезапуска сервера.</p>
-      <label>Стоп-слово</label>
-      <input id="e_stop" placeholder="например: мол" value="${esc(st.stop_word)}">
-      <p class="muted">Напишите его в чате с человеком отдельным сообщением — оно сразу удалится, а нейросеть в этом чате замолчит. Вернуть: /ai on. Пусто — без стоп-слова.</p>
+      <div class="inline">
+        <div><label>Стоп-слово</label><input id="e_stop" placeholder="мол" value="${esc(st.stop_word)}"></div>
+        <div><label>Старт-слово</label><input id="e_start" placeholder="ббб" value="${esc(st.start_word)}"></div>
+      </div>
+      <p class="muted">Напишите слово в чате с человеком отдельным сообщением — оно сразу удалится. Стоп-слово: нейросеть в этом чате замолкает. Старт-слово: снова отвечает. Пусто — слово не используется.</p>
       <label class="check"><input type="checkbox" id="e_pause" ${st.pause_on_manual ? "checked" : ""}> Если я сам написал в чате — нейросеть там ненадолго замолкает</label>
       <label>На сколько минут замолкать после вашего сообщения (0 — пока не напишете /ai on)</label>
       <input id="e_pause_min" type="number" min="0" max="10080" value="${st.manual_pause_minutes}">
@@ -628,6 +630,7 @@ const ACT = {
         pause_on_manual: $("#e_pause").checked,
         manual_pause_minutes: +$("#e_pause_min").value || 0,
         stop_word: $("#e_stop").value,
+        start_word: $("#e_start").value,
         reply_unread: $("#e_unread").checked,
         unread_hours: +$("#e_unread_h").value || 48,
       },

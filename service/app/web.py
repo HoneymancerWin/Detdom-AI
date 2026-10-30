@@ -214,8 +214,11 @@ def clean_settings(raw: dict) -> dict:
         out["reply_unread"] = bool(raw["reply_unread"])
     if "unread_hours" in raw:
         out["unread_hours"] = min(max(int(raw["unread_hours"] or 48), 1), 24 * 30)
-    if "stop_word" in raw:
-        out["stop_word"] = str(raw["stop_word"] or "").strip()[:50]
+    for key in ("stop_word", "start_word"):
+        if key in raw:
+            out[key] = str(raw[key] or "").strip()[:50]
+    if out.get("stop_word") and out.get("stop_word", "").lower() == out.get("start_word", "").lower():
+        raise HTTPException(400, "Стоп-слово и старт-слово должны отличаться")
     if "manual_pause_minutes" in raw:
         out["manual_pause_minutes"] = min(max(int(raw["manual_pause_minutes"] or 0), 0), 60 * 24 * 7)
     if "max_reply_chars" in raw:
