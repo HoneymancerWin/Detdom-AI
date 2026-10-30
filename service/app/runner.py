@@ -29,7 +29,8 @@ PERSONA_TEMPLATE = (Path(__file__).parent / "persona_template.md").read_text(enc
 DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow",
                             "reply_to_contacts": False, "pause_on_manual": True,
                             "reply_delay": [0, 0], "max_reply_chars": 0,
-                            "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30}
+                            "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30,
+                            "stop_word": "мол"}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
@@ -185,6 +186,13 @@ class AccountRunner:
         if event.id in self.sent_ids:
             return
         cmd = (event.raw_text or "").strip().lower()
+        acc = self.account()
+        stop_word = (account_settings(acc)["stop_word"] if acc else "").strip().lower()
+        if stop_word and cmd == stop_word:  # стоп-слово отдельным сообщением: молча удаляем и выключаем ИИ в чате
+            set_chat_status(self.id, event.chat_id, "off")
+            await event.delete()
+            log.info("Аккаунт %s, чат %s: стоп-слово — нейросеть замолчала", self.id, event.chat_id)
+            return
         if cmd in ("/ai off", "/ai on"):
             set_chat_status(self.id, event.chat_id, "off" if cmd == "/ai off" else "active")
             await event.delete()
@@ -193,7 +201,6 @@ class AccountRunner:
             await event.delete()
             await self.send_report(event.chat_id)
             return
-        acc = self.account()
         if not acc or get_chat_status(self.id, event.chat_id) not in ("active", "paused"):
             return
         settings = account_settings(acc)
@@ -217,7 +224,7 @@ class AccountRunner:
             if status == "paused":
                 reason = "вы писали в этом чате сами — пауза. Вернуть сразу: /ai on в этом чате"
             elif status == "off":
-                reason = "в этом чате нейросеть выключена командой /ai off. Включить: /ai on"
+                reason = "в этом чате нейросеть выключена (стоп-слово или /ai off). Включить: /ai on"
             elif status == "handed_off":
                 reason = "клиент уже передан на основной аккаунт. Напишите в этом чате /ai on"
         if reason:
