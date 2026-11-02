@@ -315,17 +315,25 @@ class AccountRunner:
         history = await self.load_history(chat_id)
         max_chars = settings["max_reply_chars"]
         available = media.unsent(self.id, chat_id, "topic")
-        answer = await generate(build_system_prompt(acc, tz) + media.prompt_block(available), history,
+        if available and history and history[-1]["role"] == "user":
+            # отдельный короткий запрос: подходит ли заготовка как ответ — так надёжнее, чем просить об этом в роли
+            choice = media.parse_choice(await generate(media.CHOOSE_SYSTEM, media.choose_request(available, history),
+                                                       temperature=0, max_tokens=2048 if LLM_REASONING_EFFORT else 10),
+                                        available)
+            log.info("Аккаунт %s, чат %s: заготовок доступно %d, выбрано: %s", self.id, chat_id, len(available),
+                     choice["id"] if choice else "ни одной")
+            if choice:
+                await self.send_media(chat_id, choice)
+                media.touch_out(self.id, chat_id)
+                services.spend_reply(self.user_id)
+                return
+        answer = await generate(build_system_prompt(acc, tz), history,
                                 max_tokens=max_chars // 2 + 40 if max_chars and not LLM_REASONING_EFFORT else 2048)
         if not answer:
             log.warning("Аккаунт %s, чат %s: нейросеть не дала ответа (ошибки выше или пустой ответ)", self.id, chat_id)
             return
         match = HANDOFF_RE.search(answer)
-        by_id = {m["id"]: m for m in available}
-        to_send = [by_id[int(i)] for i in dict.fromkeys(media.MEDIA_RE.findall(answer)) if int(i) in by_id]
-        if available:
-            log.info("Аккаунт %s, чат %s: заготовок доступно %d, выбрано: %s", self.id, chat_id, len(available),
-                     ", ".join(str(m["id"]) for m in to_send) or "ни одной")
+        to_send = []
         answer = clean_answer(media.MEDIA_RE.sub("", HANDOFF_RE.sub("", answer)), acc["persona_name"], max_chars)
         if not answer and not to_send:
             return

@@ -161,6 +161,27 @@ def prompt_block(items: list[dict]) -> str:
             "не подходит — метку не ставь и отвечай текстом как обычно.")
 
 
+CHOOSE_SYSTEM = """Ты помогаешь вести переписку. Есть список заготовленных голосовых (и файлов).
+У каждой в кавычках указано, что в ней говорится, или на какую тему её отправлять.
+Посмотри на последние сообщения собеседника и реши, подходит ли какая-то заготовка как естественный ответ
+на его последнее сообщение — по смыслу, даже если слова другие (например «как дела?» → «у меня всё хорошо, у тебя как?»).
+Ответь ТОЛЬКО номером подходящей заготовки. Если ни одна не подходит как ответ — ответь 0."""
+
+
+def choose_request(items: list[dict], history: list[dict]) -> list[dict]:
+    """Сообщения для отдельного запроса «какую заготовку отправить»."""
+    kinds = {"voice": "голосовое", "photo": "фото", "file": "файл"}
+    listing = "\n".join(f"{m['id']}: {kinds[m['kind']]} «{m['topic']}»" for m in items)
+    dialog = "\n".join(f"{'Собеседник' if h['role'] == 'user' else 'Мы'}: {h['content']}" for h in history[-6:])
+    return [{"role": "user", "content": f"Заготовки:\n{listing}\n\nПереписка (последнее сообщение внизу):\n{dialog}"}]
+
+
+def parse_choice(text: str | None, items: list[dict]) -> dict | None:
+    match = re.search(r"\d+", text or "")
+    by_id = {m["id"]: m for m in items}
+    return by_id.get(int(match.group(0))) if match else None
+
+
 def remember_message(account_id: int, chat_id: int, msg_id: int, text: str) -> None:
     """Что было в отправленной заготовке — чтобы нейросеть видела это в истории переписки."""
     db.ex("INSERT OR REPLACE INTO media_msgs VALUES (?, ?, ?, ?)", account_id, chat_id, msg_id, text)
