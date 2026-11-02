@@ -323,6 +323,9 @@ class AccountRunner:
         match = HANDOFF_RE.search(answer)
         by_id = {m["id"]: m for m in available}
         to_send = [by_id[int(i)] for i in dict.fromkeys(media.MEDIA_RE.findall(answer)) if int(i) in by_id]
+        if available:
+            log.info("Аккаунт %s, чат %s: заготовок доступно %d, выбрано: %s", self.id, chat_id, len(available),
+                     ", ".join(str(m["id"]) for m in to_send) or "ни одной")
         answer = clean_answer(media.MEDIA_RE.sub("", HANDOFF_RE.sub("", answer)), acc["persona_name"], max_chars)
         if not answer and not to_send:
             return
