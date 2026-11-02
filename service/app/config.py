@@ -30,6 +30,9 @@ LLM_MODEL = os.environ.get("LLM_MODEL", "nousresearch/hermes-4-70b")
 LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "").strip()
 
 WEBAPP_URL = _required("WEBAPP_URL").rstrip("/")
+# Версия файлов приложения: меняется при каждом обновлении, чтобы Telegram не показывал старую копию из кеша
+APP_VERSION = format(max(int(p.stat().st_mtime) for p in (BASE / "webapp").iterdir()), "x")
+WEBAPP_OPEN_URL = f"{WEBAPP_URL}/?v={APP_VERSION}"
 SECRET_KEY = _required("SECRET_KEY")
 
 CRYPTOBOT_TOKEN = os.environ.get("CRYPTOBOT_TOKEN", "").strip()

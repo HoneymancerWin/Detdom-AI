@@ -7,7 +7,7 @@ from aiogram.types import (CallbackQuery, FSInputFile, InlineKeyboardButton, Inl
                            Message, WebAppInfo)
 
 from . import db, services
-from .config import BOT_TOKEN, UPLOADS, WEBAPP_URL
+from .config import BOT_TOKEN, UPLOADS, WEBAPP_OPEN_URL, WEBAPP_URL
 
 log = logging.getLogger("bot")
 bot = Bot(BOT_TOKEN)
@@ -17,7 +17,7 @@ dp = Dispatcher()
 def app_keyboard() -> InlineKeyboardMarkup:
     name = db.get_setting("app_name")
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=f"🚀 Открыть {name}", web_app=WebAppInfo(url=WEBAPP_URL))]])
+        InlineKeyboardButton(text=f"🚀 Открыть {name}", web_app=WebAppInfo(url=WEBAPP_OPEN_URL))]])
 
 
 def consent_keyboard() -> InlineKeyboardMarkup:
@@ -104,7 +104,7 @@ async def notify(user_id: int, text: str) -> None:
 
 async def setup() -> None:
     await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
-        text=db.get_setting("app_name")[:16] or "Открыть", web_app=WebAppInfo(url=WEBAPP_URL)))
+        text=db.get_setting("app_name")[:16] or "Открыть", web_app=WebAppInfo(url=WEBAPP_OPEN_URL)))
 
 
 async def apply_profile() -> None:

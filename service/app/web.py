@@ -5,12 +5,12 @@ import time
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import bot, db, login, media, payments, reports, services
-from .config import BASE, UPLOADS
+from .config import APP_VERSION, BASE, UPLOADS
 from .runner import PERSONA_TEMPLATE, manager, parse_proxy
 from .security import check_init_data
 
@@ -552,4 +552,14 @@ async def admin_edit_user(user_id: int, body: UserEditIn, _: dict = Depends(curr
 
 
 app.mount("/uploads", StaticFiles(directory=UPLOADS), name="uploads")
+@app.get("/", response_class=HTMLResponse)
+@app.get("/index.html", response_class=HTMLResponse)
+async def index(request: Request):
+    """Главная страница с версией в ссылках на app.js и style.css — после обновления браузер берёт новые файлы."""
+    if request.query_params.get("v") != APP_VERSION:
+        return RedirectResponse(f"/?v={APP_VERSION}", status_code=302)
+    page = (BASE / "webapp" / "index.html").read_text(encoding="utf-8")
+    return page.replace('"app.js"', f'"app.js?v={APP_VERSION}"').replace('"style.css"', f'"style.css?v={APP_VERSION}"')
+
+
 app.mount("/", StaticFiles(directory=BASE / "webapp", html=True), name="webapp")
