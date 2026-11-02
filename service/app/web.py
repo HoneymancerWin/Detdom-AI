@@ -16,6 +16,15 @@ from .security import check_init_data
 
 app = FastAPI(title="Kinderheim AI", docs_url=None, redoc_url=None, openapi_url=None)
 
+
+@app.middleware("http")
+async def no_stale_app(request: Request, call_next):
+    """Telegram кеширует файлы приложения: просим всегда сверяться с сервером, чтобы обновления видели сразу."""
+    response = await call_next(request)
+    if not request.url.path.startswith(("/api/", "/uploads/")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 PUBLIC_SETTINGS = ["app_name", "app_tagline", "app_description", "support", "logo", "slot_price",
                    "slot_replies_30d", "pay_help", "background", "max_slots_per_user"]
 LEGAL_PAGES = {"terms": "Пользовательское соглашение", "privacy": "Политика конфиденциальности"}
