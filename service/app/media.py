@@ -1,0 +1,140 @@
+"""Заготовленные голосовые и файлы аккаунта: отправка по теме вопроса и напоминание, если собеседник замолчал."""
+import asyncio
+import logging
+import re
+import shutil
+import uuid
+from pathlib import Path
+
+from . import db, services
+from .config import DATA
+
+log = logging.getLogger("media")
+
+MEDIA_DIR = DATA / "media"
+MEDIA_RE = re.compile(r"<<\s*MEDIA\s*:\s*(\d+)\s*>>", re.I)
+AUDIO_EXT = {".ogg", ".oga", ".opus", ".mp3", ".m4a", ".wav", ".aac"}
+PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_SIZE = 10 * 1024 * 1024
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS media(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, purpose TEXT, kind TEXT, topic TEXT,
+  path TEXT, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS media_sent(
+  account_id INTEGER, chat_id INTEGER, media_id INTEGER, PRIMARY KEY(account_id, chat_id, media_id));
+CREATE TABLE IF NOT EXISTS chat_activity(
+  account_id INTEGER, chat_id INTEGER, last_in INTEGER DEFAULT 0, last_out INTEGER DEFAULT 0,
+  followup_done INTEGER DEFAULT 0, PRIMARY KEY(account_id, chat_id));
+"""
+
+
+def init() -> None:
+    db.conn.executescript(SCHEMA)
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class MediaError(Exception):
+    pass
+
+
+async def _to_voice(src: Path) -> Path:
+    """Telegram показывает как голосовое только OGG/Opus — конвертируем через ffmpeg, если он есть."""
+    if src.suffix.lower() in (".ogg", ".oga", ".opus") or not shutil.which("ffmpeg"):
+        return src
+    dst = src.with_suffix(".ogg")
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-y", "-i", str(src), "-ac", "1", "-c:a", "libopus", "-b:a", "48k", str(dst),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    if await proc.wait() == 0 and dst.exists():
+        src.unlink(missing_ok=True)
+        return dst
+    log.warning("ffmpeg не смог сконвертировать %s, отправлю как есть", src.name)
+    return src
+
+
+async def save_upload(account_id: int, filename: str, data: bytes, purpose: str, topic: str) -> dict:
+    if purpose not in ("topic", "followup"):
+        raise MediaError("Неизвестное назначение")
+    if purpose == "topic" and not topic.strip():
+        raise MediaError("Опишите тему: на какие вопросы отправлять этот файл")
+    if len(data) > MAX_SIZE:
+        raise MediaError("Файл больше 10 МБ")
+    ext = Path(filename or "").suffix.lower()
+    kind = "voice" if ext in AUDIO_EXT else "photo" if ext in PHOTO_EXT else "file"
+    folder = MEDIA_DIR / str(account_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{uuid.uuid4().hex}{ext or '.bin'}"
+    path.write_bytes(data)
+    if kind == "voice":
+        path = await _to_voice(path)
+    mid = db.ex("INSERT INTO media(account_id, purpose, kind, topic, path, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                account_id, purpose, kind, topic.strip()[:300], str(path), services.now()).lastrowid
+    return {"id": mid, "purpose": purpose, "kind": kind, "topic": topic.strip()[:300]}
+
+
+def list_for(account_id: int) -> list[dict]:
+    return db.q("SELECT id, purpose, kind, topic FROM media WHERE account_id=? ORDER BY id", account_id)
+
+
+def delete(account_id: int, media_id: int) -> bool:
+    row = db.q1("SELECT * FROM media WHERE id=? AND account_id=?", media_id, account_id)
+    if not row:
+        return False
+    Path(row["path"]).unlink(missing_ok=True)
+    db.ex("DELETE FROM media WHERE id=?", media_id)
+    db.ex("DELETE FROM media_sent WHERE media_id=?", media_id)
+    return True
+
+
+def delete_all(account_id: int) -> None:
+    shutil.rmtree(MEDIA_DIR / str(account_id), ignore_errors=True)
+    db.ex("DELETE FROM media WHERE account_id=?", account_id)
+    db.ex("DELETE FROM media_sent WHERE account_id=?", account_id)
+    db.ex("DELETE FROM chat_activity WHERE account_id=?", account_id)
+
+
+def unsent(account_id: int, chat_id: int, purpose: str) -> list[dict]:
+    return db.q("SELECT * FROM media WHERE account_id=? AND purpose=? AND id NOT IN "
+                "(SELECT media_id FROM media_sent WHERE account_id=? AND chat_id=?) ORDER BY id",
+                account_id, purpose, account_id, chat_id)
+
+
+def mark_sent(account_id: int, chat_id: int, media_id: int) -> None:
+    db.ex("INSERT OR IGNORE INTO media_sent VALUES (?, ?, ?)", account_id, chat_id, media_id)
+
+
+def prompt_block(items: list[dict]) -> str:
+    """Подсказка нейросети: какие заготовки есть и как их отправить."""
+    if not items:
+        return ""
+    kinds = {"voice": "голосовое", "photo": "фото", "file": "файл"}
+    lines = "\n".join(f"{m['id']} — {kinds[m['kind']]}: {m['topic']}" for m in items)
+    return ("\n\nЗаготовки, которые можно отправить в этом чате (каждая — только один раз):\n" + lines +
+            "\nЕсли последнее сообщение собеседника по смыслу подходит к теме заготовки, добавь в конце ответа "
+            "отдельной строкой метку <<MEDIA:номер>>. Если заготовка сама отвечает на вопрос, можно не писать текст, "
+            "а оставить только метку. Если ни одна не подходит — метку не ставь.")
+
+
+def touch_in(account_id: int, chat_id: int) -> None:
+    db.ex("INSERT INTO chat_activity(account_id, chat_id, last_in, followup_done) VALUES (?, ?, ?, 0) "
+          "ON CONFLICT(account_id, chat_id) DO UPDATE SET last_in=excluded.last_in, followup_done=0",
+          account_id, chat_id, services.now())
+
+
+def touch_out(account_id: int, chat_id: int) -> None:
+    db.ex("INSERT INTO chat_activity(account_id, chat_id, last_out) VALUES (?, ?, ?) "
+          "ON CONFLICT(account_id, chat_id) DO UPDATE SET last_out=excluded.last_out",
+          account_id, chat_id, services.now())
+
+
+def followups_due(account_id: int, hours: float) -> list[int]:
+    """Чаты, где мы ответили последними, собеседник молчит дольше hours, а напоминания ещё не было."""
+    border = services.now() - int(hours * 3600)
+    rows = db.q("SELECT chat_id FROM chat_activity WHERE account_id=? AND followup_done=0 AND last_out>0 "
+                "AND last_out>=last_in AND last_out<=? AND last_out>?", account_id, border, services.now() - 7 * 86400)
+    return [r["chat_id"] for r in rows]
+
+
+def mark_followup(account_id: int, chat_id: int) -> None:
+    db.ex("UPDATE chat_activity SET followup_done=1 WHERE account_id=? AND chat_id=?", account_id, chat_id)

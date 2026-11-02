@@ -250,7 +250,10 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", followup_hours: 0, ...a.settings };
+  const kindName = { voice: "🎤 голосовое", photo: "🖼 фото", file: "📎 файл" };
+  const mediaRow = (m) => `<div class="media-row"><div><b>${kindName[m.kind]}</b><div class="muted">${m.purpose === "followup" ? "напоминание, если молчит" : esc(m.topic)}</div></div>
+    <button class="small danger" data-act="delMedia" data-id="${m.id}">✕</button></div>`;
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -294,6 +297,22 @@ function editorView() {
       <input id="e_pause_min" type="number" min="0" max="10080" value="${st.manual_pause_minutes}">
       <label>Прокси (необязательно, снижает риск блокировки)</label>
       <input id="e_proxy" placeholder="socks5://логин:пароль@хост:порт" value="${esc(a.proxy)}">
+
+      <h3>Заготовки: голосовые и файлы</h3>
+      <p class="muted">Нейросеть сама поймёт, что вопрос по теме, и отправит заготовку — в каждый чат один раз. Голосовые лучше загружать в формате .ogg, .mp3 или .m4a.</p>
+      ${a.media.length ? a.media.map(mediaRow).join("") : '<p class="muted">Пока нет заготовок.</p>'}
+      <label>Новая заготовка</label>
+      <select id="m_purpose">
+        <option value="topic">Ответ на вопросы по теме</option>
+        <option value="followup">Напоминание, если человек молчит</option>
+      </select>
+      <input id="m_topic" placeholder="Тема, например: что делаю, чем занята" style="margin-top:8px">
+      <label class="file" style="margin-top:8px">Загрузить файл<input type="file" data-media="${a.id}" accept="audio/*,image/*,.ogg,.opus,.mp3,.m4a,.wav,.pdf"></label>
+
+      <h3>Напоминание о себе</h3>
+      <label>Если человек молчит после ответа (часов, 0 — выключено)</label>
+      <input id="e_followup" type="number" min="0" max="168" step="0.5" value="${st.followup_hours}">
+      <p class="muted">Отправляется один раз, пока человек снова не напишет. Если загружено голосовое-напоминание — отправит его, иначе напишет коротко текстом.</p>
 
       <div class="btns"><button data-act="save">Сохранить</button></div>
       <button class="danger" style="margin-top:8px" data-act="remove">Отключить и удалить аккаунт</button>
@@ -631,6 +650,7 @@ const ACT = {
         manual_pause_minutes: +$("#e_pause_min").value || 0,
         stop_word: $("#e_stop").value,
         start_word: $("#e_start").value,
+        followup_hours: +$("#e_followup").value || 0,
         reply_unread: $("#e_unread").checked,
         unread_hours: +$("#e_unread_h").value || 48,
       },
@@ -709,6 +729,12 @@ const ACT = {
     await api(`/api/admin/accounts/${el.dataset.id}`, "DELETE");
     toast("Аккаунт удалён");
     await loadMod();
+  },
+  async delMedia(el) {
+    if (!(await ask("Удалить заготовку?"))) return;
+    await api(`/api/accounts/${editId}/media/${el.dataset.id}`, "DELETE");
+    await load();
+    toast("Удалено");
   },
   async startTrial() {
     if (!(await ask("Включить пробный период? Его можно активировать только один раз."))) return;
@@ -789,6 +815,22 @@ document.addEventListener("click", async (e) => {
 });
 
 document.addEventListener("change", async (e) => {
+  const mediaFor = e.target.dataset?.media;
+  if (mediaFor && e.target.files[0]) {
+    const fd = new FormData();
+    fd.append("file", e.target.files[0]);
+    fd.append("purpose", $("#m_purpose").value);
+    fd.append("topic", $("#m_topic").value);
+    try {
+      toast("Загружаю…");
+      await api(`/api/accounts/${mediaFor}/media`, "POST", fd);
+      await load();
+      toast("Заготовка добавлена");
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
   const kind = e.target.dataset?.upload;
   if (!kind || !e.target.files[0]) return;
   const fd = new FormData();

@@ -96,6 +96,8 @@ OLD_TERMS_PREFIX = "Сервис подключает нейросеть к ва
 
 def init() -> None:
     conn.executescript(SCHEMA)
+    from . import media
+    media.init()
     columns = {r["name"] for r in q("PRAGMA table_info(users)")}
     if "accepted_terms" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN accepted_terms INTEGER DEFAULT 0")

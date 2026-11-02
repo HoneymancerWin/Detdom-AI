@@ -4,12 +4,12 @@ import json
 import time
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import bot, db, login, payments, reports, services
+from . import bot, db, login, media, payments, reports, services
 from .config import BASE, UPLOADS
 from .runner import PERSONA_TEMPLATE, manager, parse_proxy
 from .security import check_init_data
@@ -57,6 +57,7 @@ def account_view(acc: dict) -> dict:
     view["running"] = manager.is_running(acc["id"])
     view["enabled"] = bool(acc["enabled"])
     view["blocked"] = bool(acc["blocked"])
+    view["media"] = media.list_for(acc["id"])
     return view
 
 
@@ -219,6 +220,8 @@ def clean_settings(raw: dict) -> dict:
             out[key] = str(raw[key] or "").strip()[:50]
     if out.get("stop_word") and out.get("stop_word", "").lower() == out.get("start_word", "").lower():
         raise HTTPException(400, "Стоп-слово и старт-слово должны отличаться")
+    if "followup_hours" in raw:
+        out["followup_hours"] = min(max(float(raw["followup_hours"] or 0), 0), 24 * 7)
     if "manual_pause_minutes" in raw:
         out["manual_pause_minutes"] = min(max(int(raw["manual_pause_minutes"] or 0), 0), 60 * 24 * 7)
     if "max_reply_chars" in raw:
@@ -263,6 +266,28 @@ async def delete_account(account_id: int, user: dict = Depends(current_user)):
         await manager.remove(acc)
     db.ex("DELETE FROM accounts WHERE id=?", account_id)
     db.ex("DELETE FROM chats WHERE account_id=?", account_id)
+    media.delete_all(account_id)
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{account_id}/media")
+async def upload_media(account_id: int, file: UploadFile = File(...), purpose: str = Form("topic"),
+                       topic: str = Form(""), user: dict = Depends(consented_user)):
+    own_account(account_id, user)
+    if len(media.list_for(account_id)) >= 30:
+        raise HTTPException(400, "Не больше 30 заготовок на аккаунт")
+    try:
+        item = await media.save_upload(account_id, file.filename or "", await file.read(), purpose, topic)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    return item
+
+
+@app.delete("/api/accounts/{account_id}/media/{media_id}")
+async def delete_media(account_id: int, media_id: int, user: dict = Depends(consented_user)):
+    own_account(account_id, user)
+    if not media.delete(account_id, media_id):
+        raise HTTPException(404, "Заготовка не найдена")
     return {"ok": True}
 
 

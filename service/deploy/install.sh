@@ -14,7 +14,7 @@ fi
 
 echo "=== 1/5 Устанавливаю системные пакеты ==="
 apt-get update -q
-apt-get install -y -q python3 python3-venv git curl debian-keyring debian-archive-keyring apt-transport-https gnupg
+apt-get install -y -q python3 python3-venv git curl ffmpeg debian-keyring debian-archive-keyring apt-transport-https gnupg
 if ! command -v caddy >/dev/null; then
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list

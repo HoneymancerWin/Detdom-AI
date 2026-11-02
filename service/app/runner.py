@@ -14,7 +14,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import User
 
-from . import db, reports, services
+from . import db, media, reports, services
 from .bot import notify
 from .config import API_HASH, API_ID, LLM_REASONING_EFFORT
 from .llm import generate
@@ -30,7 +30,7 @@ DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow
                             "reply_to_contacts": False, "pause_on_manual": True,
                             "reply_delay": [0, 0], "max_reply_chars": 0,
                             "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30,
-                            "stop_word": "мол", "start_word": "ббб"}
+                            "stop_word": "мол", "start_word": "ббб", "followup_hours": 0}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
@@ -147,6 +147,7 @@ class AccountRunner:
         self.sent_ids: set[int] = set()
         self.main_ids: dict[str, int | None] = {}
         self.me = None
+        self.followup_task: asyncio.Task | None = None
 
     def account(self) -> dict | None:
         return db.q1("SELECT * FROM accounts WHERE id=?", self.id)
@@ -165,9 +166,12 @@ class AccountRunner:
         db.ex("UPDATE accounts SET status='' WHERE id=?", self.id)
         log.info("Аккаунт %s запущен (%s)", self.id, self.me.first_name)
         asyncio.create_task(self.answer_unread())
+        self.followup_task = asyncio.create_task(self.followup_loop())
         return True
 
     async def stop(self) -> None:
+        if self.followup_task:
+            self.followup_task.cancel()
         await self.client.disconnect()
 
     async def main_id(self, username: str) -> int | None:
@@ -247,6 +251,7 @@ class AccountRunner:
 
     async def on_incoming(self, event) -> None:
         if await self.should_answer(self.account(), await event.get_sender(), event.chat_id):
+            media.touch_in(self.id, event.chat_id)
             self.schedule(event.chat_id, event.message)
 
     async def answer_unread(self) -> None:
@@ -305,24 +310,90 @@ class AccountRunner:
         self.answered[chat_id] = self.version.get(chat_id, 0)
         history = await self.load_history(chat_id)
         max_chars = settings["max_reply_chars"]
-        answer = await generate(build_system_prompt(acc, tz), history,
+        available = media.unsent(self.id, chat_id, "topic")
+        answer = await generate(build_system_prompt(acc, tz) + media.prompt_block(available), history,
                                 max_tokens=max_chars // 2 + 40 if max_chars and not LLM_REASONING_EFFORT else 2048)
         if not answer:
             log.warning("Аккаунт %s, чат %s: нейросеть не дала ответа (ошибки выше или пустой ответ)", self.id, chat_id)
             return
         match = HANDOFF_RE.search(answer)
-        answer = clean_answer(HANDOFF_RE.sub("", answer), acc["persona_name"], max_chars)
-        if not answer:
+        by_id = {m["id"]: m for m in available}
+        to_send = [by_id[int(i)] for i in dict.fromkeys(media.MEDIA_RE.findall(answer)) if int(i) in by_id]
+        answer = clean_answer(media.MEDIA_RE.sub("", HANDOFF_RE.sub("", answer)), acc["persona_name"], max_chars)
+        if not answer and not to_send:
             return
-        for part in split_messages(answer):
+        await self.send_text(chat_id, answer)
+        for item in to_send:
+            await self.send_media(chat_id, item)
+        media.touch_out(self.id, chat_id)
+        services.spend_reply(self.user_id)
+        if match:
+            await self.handoff(acc, chat_id, match.group(1).strip(), last_msg)
+
+    async def send_text(self, chat_id: int, text: str) -> None:
+        for part in split_messages(text):
             async with self.client.action(chat_id, "typing"):
                 await asyncio.sleep(min(max(len(part) / TYPING_CPS, 1.5), 20))
             sent = await self.client.send_message(chat_id, part)
             self.sent_ids.add(sent.id)
             await asyncio.sleep(random.uniform(0.5, 2))
+
+    async def send_media(self, chat_id: int, item: dict) -> None:
+        if not Path(item["path"]).exists():
+            log.warning("Аккаунт %s: файл заготовки %s пропал с диска", self.id, item["id"])
+            return
+        action = {"voice": "record-audio", "photo": "photo"}.get(item["kind"], "document")
+        async with self.client.action(chat_id, action):
+            await asyncio.sleep(random.uniform(2, 5))
+        sent = await self.client.send_file(chat_id, item["path"], voice_note=item["kind"] == "voice")
+        self.sent_ids.add(sent.id)
+        media.mark_sent(self.id, chat_id, item["id"])
+        log.info("Аккаунт %s, чат %s: отправлена заготовка %s", self.id, chat_id, item["id"])
+
+    async def followup_loop(self) -> None:
+        """Раз в 5 минут: кому пора напомнить о себе (собеседник молчит дольше заданного)."""
+        while True:
+            await asyncio.sleep(300)
+            try:
+                acc = self.account()
+                if not acc or not acc["enabled"]:
+                    continue
+                settings = account_settings(acc)
+                hours = float(settings["followup_hours"] or 0)
+                if hours <= 0 or not services.sub_active(services.get_user(self.user_id)):
+                    continue
+                tz = ZoneInfo(settings["timezone"])
+                start, end = settings["working_hours"]
+                hour = datetime.now(tz).hour
+                if (start, end) != (0, 24) and not (start <= hour < end if start < end else (hour >= start or hour < end)):
+                    continue
+                for chat_id in media.followups_due(self.id, hours):
+                    if get_chat_status(self.id, chat_id) == "active":
+                        await self.send_followup(acc, chat_id, tz)
+                    media.mark_followup(self.id, chat_id)
+                    await asyncio.sleep(random.uniform(20, 60))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Аккаунт %s: ошибка напоминаний", self.id)
+
+    async def send_followup(self, acc: dict, chat_id: int, tz: ZoneInfo) -> None:
+        voices = media.unsent(self.id, chat_id, "followup")
+        if voices:
+            await self.send_media(chat_id, random.choice(voices))
+        else:
+            history = await self.load_history(chat_id)
+            note = ("\n\nСобеседник давно не отвечает. Напиши ОДНО короткое сообщение в своём стиле, чтобы мягко "
+                    "продолжить разговор (например спроси, чем занимается). Не упрекай, что он молчал.")
+            text = await generate(build_system_prompt(acc, tz) + note, history, max_tokens=2048)
+            text = clean_answer(HANDOFF_RE.sub("", media.MEDIA_RE.sub("", text or "")), acc["persona_name"],
+                                account_settings(acc)["max_reply_chars"])
+            if not text:
+                return
+            await self.send_text(chat_id, text)
+        media.touch_out(self.id, chat_id)
         services.spend_reply(self.user_id)
-        if match:
-            await self.handoff(acc, chat_id, match.group(1).strip(), last_msg)
+        log.info("Аккаунт %s, чат %s: отправлено напоминание", self.id, chat_id)
 
     async def load_history(self, chat_id: int) -> list[dict]:
         history: list[dict] = []
