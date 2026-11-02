@@ -1,6 +1,7 @@
 """Заготовленные голосовые и файлы аккаунта: отправка по теме вопроса и напоминание, если собеседник замолчал."""
 import asyncio
 import logging
+import random
 import re
 import shutil
 import uuid
@@ -179,10 +180,29 @@ def choose_request(items: list[dict], history: list[dict]) -> list[dict]:
     return [{"role": "user", "content": f"Заготовки:\n{listing}\n\nПереписка (последнее сообщение внизу):\n{dialog}"}]
 
 
+def _same_topic(topic: str) -> str:
+    return re.sub(r"[^\w]+", " ", (topic or "").lower()).strip()
+
+
+def unique_by_topic(items: list[dict]) -> list[dict]:
+    """По одной заготовке на подпись — чтобы выбирающей нейросети не мешали одинаковые варианты."""
+    seen, out = set(), []
+    for m in items:
+        key = _same_topic(m["topic"])
+        if key not in seen:
+            seen.add(key)
+            out.append(m)
+    return out
+
+
 def parse_choice(text: str | None, items: list[dict]) -> dict | None:
+    """Номер от нейросети → случайная из ещё не отправленных заготовок с той же подписью."""
     match = re.search(r"\d+", text or "")
-    by_id = {m["id"]: m for m in items}
-    return by_id.get(int(match.group(0))) if match else None
+    chosen = {m["id"]: m for m in items}.get(int(match.group(0))) if match else None
+    if not chosen:
+        return None
+    key = _same_topic(chosen["topic"])
+    return random.choice([m for m in items if _same_topic(m["topic"]) == key])
 
 
 def remember_message(account_id: int, chat_id: int, msg_id: int, text: str) -> None:

@@ -317,7 +317,8 @@ class AccountRunner:
         available = media.unsent(self.id, chat_id, "topic")
         if available and history and history[-1]["role"] == "user":
             # отдельный короткий запрос: подходит ли заготовка как ответ — так надёжнее, чем просить об этом в роли
-            choice = media.parse_choice(await generate(media.CHOOSE_SYSTEM, media.choose_request(available, history),
+            choice = media.parse_choice(await generate(media.CHOOSE_SYSTEM,
+                                                       media.choose_request(media.unique_by_topic(available), history),
                                                        temperature=0, max_tokens=2048 if LLM_REASONING_EFFORT else 10),
                                         available)
             log.info("Аккаунт %s, чат %s: заготовок доступно %d, выбрано: %s", self.id, chat_id, len(available),
