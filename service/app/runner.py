@@ -352,11 +352,22 @@ class AccountRunner:
         if not channel:
             media.clear_channel(self.id)
             return 0
+        msgs = [m async for m in self.client.iter_messages(channel, limit=300)][::-1]  # по порядку публикации
+        is_file = lambda m: bool(m.media and (m.voice or m.audio or m.photo or m.document))
+        is_label = lambda m: bool(m.message and not m.media)
+        used_labels: set[int] = set()
         items = []
-        async for msg in self.client.iter_messages(channel, limit=300):
-            if not msg.media or not (msg.voice or msg.audio or msg.photo or msg.document):
+        for i, msg in enumerate(msgs):
+            if not is_file(msg):
                 continue
-            parsed = media.parse_caption(msg.message)
+            caption = msg.message
+            if not caption:  # тема отдельным сообщением: сразу перед файлом или сразу после
+                for j in (i - 1, i + 1):
+                    if 0 <= j < len(msgs) and is_label(msgs[j]) and msgs[j].id not in used_labels:
+                        caption = msgs[j].message
+                        used_labels.add(msgs[j].id)
+                        break
+            parsed = media.parse_caption(caption)
             if not parsed:
                 continue
             kind = "voice" if (msg.voice or msg.audio) else "photo" if msg.photo else "file"
