@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS media(
   path TEXT, created_at INTEGER);
 CREATE TABLE IF NOT EXISTS media_sent(
   account_id INTEGER, chat_id INTEGER, media_id INTEGER, PRIMARY KEY(account_id, chat_id, media_id));
+CREATE TABLE IF NOT EXISTS media_msgs(
+  account_id INTEGER, chat_id INTEGER, msg_id INTEGER, text TEXT, PRIMARY KEY(account_id, chat_id, msg_id));
 CREATE TABLE IF NOT EXISTS chat_activity(
   account_id INTEGER, chat_id INTEGER, last_in INTEGER DEFAULT 0, last_out INTEGER DEFAULT 0,
   followup_done INTEGER DEFAULT 0, PRIMARY KEY(account_id, chat_id));
@@ -150,11 +152,23 @@ def prompt_block(items: list[dict]) -> str:
     if not items:
         return ""
     kinds = {"voice": "голосовое", "photo": "фото", "file": "файл"}
-    lines = "\n".join(f"{m['id']} — {kinds[m['kind']]}: {m['topic']}" for m in items)
-    return ("\n\nЗаготовки, которые можно отправить в этом чате (каждая — только один раз):\n" + lines +
-            "\nЕсли последнее сообщение собеседника по смыслу подходит к теме заготовки, добавь в конце ответа "
-            "отдельной строкой метку <<MEDIA:номер>>. Если заготовка сама отвечает на вопрос, можно не писать текст, "
-            "а оставить только метку. Если ни одна не подходит — метку не ставь.")
+    lines = "\n".join(f"{m['id']} — {kinds[m['kind']]}: «{m['topic']}»" for m in items)
+    return ("\n\nЗаготовки, которые можно отправить в этом чате (каждая — только один раз). В кавычках — "
+            "либо тема, либо то, что говорится в голосовом:\n" + lines +
+            "\nЕсли заготовка подходит как ответ на последнее сообщение собеседника (по теме или по смыслу того, "
+            "что в ней сказано), добавь в конце ответа отдельной строкой метку <<MEDIA:номер>>. Если отправляешь "
+            "голосовое, текст обычно не пиши — оставь только метку, голосовое и есть ответ. Если ни одна заготовка "
+            "не подходит — метку не ставь и отвечай текстом как обычно.")
+
+
+def remember_message(account_id: int, chat_id: int, msg_id: int, text: str) -> None:
+    """Что было в отправленной заготовке — чтобы нейросеть видела это в истории переписки."""
+    db.ex("INSERT OR REPLACE INTO media_msgs VALUES (?, ?, ?, ?)", account_id, chat_id, msg_id, text)
+
+
+def remembered(account_id: int, chat_id: int) -> dict[int, str]:
+    return {r["msg_id"]: r["text"] for r in db.q("SELECT msg_id, text FROM media_msgs WHERE account_id=? AND chat_id=?",
+                                                 account_id, chat_id)}
 
 
 def touch_in(account_id: int, chat_id: int) -> None:

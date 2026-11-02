@@ -405,6 +405,8 @@ class AccountRunner:
         sent = await self.client.send_file(chat_id, source, voice_note=item["kind"] == "voice")
         self.sent_ids.add(sent.id)
         media.mark_sent(self.id, chat_id, item["id"])
+        if item["topic"]:
+            media.remember_message(self.id, chat_id, sent.id, item["topic"])
         log.info("Аккаунт %s, чат %s: отправлена заготовка %s", self.id, chat_id, item["id"])
 
     async def followup_loop(self) -> None:
@@ -454,8 +456,9 @@ class AccountRunner:
 
     async def load_history(self, chat_id: int) -> list[dict]:
         history: list[dict] = []
+        sent_media = media.remembered(self.id, chat_id)
         for m in reversed(await self.client.get_messages(chat_id, limit=HISTORY_LIMIT)):
-            text = describe(m)
+            text = f"[отправлено твоё голосовое: «{sent_media[m.id]}»]" if m.out and m.id in sent_media else describe(m)
             if not text:
                 continue
             role = "assistant" if m.out else "user"
