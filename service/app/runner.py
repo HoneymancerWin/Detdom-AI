@@ -30,7 +30,8 @@ DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow
                             "reply_to_contacts": False, "pause_on_manual": True,
                             "reply_delay": [0, 0], "max_reply_chars": 0,
                             "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30,
-                            "stop_word": "мол", "start_word": "ббб", "followup_hours": 0}
+                            "stop_word": "мол", "start_word": "ббб", "followup_hours": 0,
+                            "media_channel": ""}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
 RETRY_FAILED_AFTER = 600
@@ -148,6 +149,7 @@ class AccountRunner:
         self.main_ids: dict[str, int | None] = {}
         self.me = None
         self.followup_task: asyncio.Task | None = None
+        self.channel_task: asyncio.Task | None = None
 
     def account(self) -> dict | None:
         return db.q1("SELECT * FROM accounts WHERE id=?", self.id)
@@ -167,11 +169,13 @@ class AccountRunner:
         log.info("Аккаунт %s запущен (%s)", self.id, self.me.first_name)
         asyncio.create_task(self.answer_unread())
         self.followup_task = asyncio.create_task(self.followup_loop())
+        self.channel_task = asyncio.create_task(self.channel_loop())
         return True
 
     async def stop(self) -> None:
-        if self.followup_task:
-            self.followup_task.cancel()
+        for task in (self.followup_task, self.channel_task):
+            if task:
+                task.cancel()
         await self.client.disconnect()
 
     async def main_id(self, username: str) -> int | None:
@@ -338,14 +342,56 @@ class AccountRunner:
             self.sent_ids.add(sent.id)
             await asyncio.sleep(random.uniform(0.5, 2))
 
+    async def media_channel(self) -> str:
+        acc = self.account()
+        return account_settings(acc)["media_channel"].strip() if acc else ""
+
+    async def sync_channel(self) -> int:
+        """Читает канал с заготовками: голосовые, фото и файлы с подписью-темой."""
+        channel = await self.media_channel()
+        if not channel:
+            media.clear_channel(self.id)
+            return 0
+        items = []
+        async for msg in self.client.iter_messages(channel, limit=300):
+            if not msg.media or not (msg.voice or msg.audio or msg.photo or msg.document):
+                continue
+            parsed = media.parse_caption(msg.message)
+            if not parsed:
+                continue
+            kind = "voice" if (msg.voice or msg.audio) else "photo" if msg.photo else "file"
+            items.append({"msg_id": msg.id, "kind": kind, "purpose": parsed[0], "topic": parsed[1]})
+        count = media.sync_channel(self.id, items)
+        log.info("Аккаунт %s: из канала загружено заготовок — %d", self.id, count)
+        return count
+
+    async def channel_loop(self) -> None:
+        while True:
+            try:
+                await self.sync_channel()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("Аккаунт %s: не удалось прочитать канал с заготовками: %s", self.id, e)
+            await asyncio.sleep(900)
+
     async def send_media(self, chat_id: int, item: dict) -> None:
-        if not Path(item["path"]).exists():
+        source = None
+        if item.get("source") == "channel":
+            msg = await self.client.get_messages(await self.media_channel(), ids=item["msg_id"])
+            if not msg or not msg.media:
+                log.warning("Аккаунт %s: сообщение заготовки %s пропало из канала", self.id, item["id"])
+                return
+            source = msg.media
+        elif Path(item["path"]).exists():
+            source = item["path"]
+        else:
             log.warning("Аккаунт %s: файл заготовки %s пропал с диска", self.id, item["id"])
             return
         action = {"voice": "record-audio", "photo": "photo"}.get(item["kind"], "document")
         async with self.client.action(chat_id, action):
-            await asyncio.sleep(random.uniform(2, 5))
-        sent = await self.client.send_file(chat_id, item["path"], voice_note=item["kind"] == "voice")
+            await asyncio.sleep(random.uniform(3, 8) if item["kind"] == "voice" else random.uniform(2, 5))
+        sent = await self.client.send_file(chat_id, source, voice_note=item["kind"] == "voice")
         self.sent_ids.add(sent.id)
         media.mark_sent(self.id, chat_id, item["id"])
         log.info("Аккаунт %s, чат %s: отправлена заготовка %s", self.id, chat_id, item["id"])

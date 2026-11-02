@@ -220,6 +220,9 @@ def clean_settings(raw: dict) -> dict:
             out[key] = str(raw[key] or "").strip()[:50]
     if out.get("stop_word") and out.get("stop_word", "").lower() == out.get("start_word", "").lower():
         raise HTTPException(400, "Стоп-слово и старт-слово должны отличаться")
+    if "media_channel" in raw:
+        ch = str(raw["media_channel"] or "").strip().replace("https://t.me/", "").replace("http://t.me/", "")
+        out["media_channel"] = ("@" + ch.lstrip("@")) if ch and not ch.startswith("+") else (("https://t.me/" + ch) if ch else "")
     if "followup_hours" in raw:
         out["followup_hours"] = min(max(float(raw["followup_hours"] or 0), 0), 24 * 7)
     if "manual_pause_minutes" in raw:
@@ -281,6 +284,19 @@ async def upload_media(account_id: int, file: UploadFile = File(...), purpose: s
     except media.MediaError as e:
         raise HTTPException(400, str(e))
     return item
+
+
+@app.post("/api/accounts/{account_id}/media/sync")
+async def sync_media_channel(account_id: int, user: dict = Depends(consented_user)):
+    own_account(account_id, user)
+    runner = manager.runners.get(account_id)
+    if not runner:
+        raise HTTPException(400, "Аккаунт сейчас не работает — включите его и попробуйте снова")
+    try:
+        count = await runner.sync_channel()
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось прочитать канал: {e}. Проверьте, что аккаунт состоит в канале")
+    return {"count": count}
 
 
 @app.delete("/api/accounts/{account_id}/media/{media_id}")

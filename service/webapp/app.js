@@ -250,10 +250,10 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", followup_hours: 0, ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", followup_hours: 0, media_channel: "", ...a.settings };
   const kindName = { voice: "🎤 голосовое", photo: "🖼 фото", file: "📎 файл" };
-  const mediaRow = (m) => `<div class="media-row"><div><b>${kindName[m.kind]}</b><div class="muted">${m.purpose === "followup" ? "напоминание, если молчит" : esc(m.topic)}</div></div>
-    <button class="small danger" data-act="delMedia" data-id="${m.id}">✕</button></div>`;
+  const mediaRow = (m) => `<div class="media-row"><div><b>${kindName[m.kind]}${m.source === "channel" ? " · из канала" : ""}</b><div class="muted">${m.purpose === "followup" ? "напоминание, если молчит" : esc(m.topic)}</div></div>
+    ${m.source === "channel" ? "" : `<button class="small danger" data-act="delMedia" data-id="${m.id}">✕</button>`}</div>`;
   const zones = TIMEZONES.includes(st.timezone) ? TIMEZONES : [st.timezone, ...TIMEZONES];
   return `
     <div class="card">
@@ -300,6 +300,9 @@ function editorView() {
 
       <h3>Заготовки: голосовые и файлы</h3>
       <p class="muted">Нейросеть сама поймёт, что вопрос по теме, и отправит заготовку — в каждый чат один раз. Голосовые лучше загружать в формате .ogg, .mp3 или .m4a.</p>
+      <label>Канал с заготовками (необязательно)</label>
+      <div class="inline"><input id="e_channel" placeholder="@my_voices или ссылка-приглашение" value="${esc(st.media_channel)}"><button class="small secondary" style="flex:none" data-act="syncChannel">Обновить</button></div>
+      <p class="muted">Загрузите в канал голосовые и в подписи к каждому напишите тему (например: что делаю, чем занята). Для голосового-напоминания подпись <b>#напоминание</b>. Аккаунт должен состоять в канале. Список обновляется сам каждые 15 минут; после изменения канала нажмите «Сохранить», затем «Обновить».</p>
       ${a.media.length ? a.media.map(mediaRow).join("") : '<p class="muted">Пока нет заготовок.</p>'}
       <label>Новая заготовка</label>
       <select id="m_purpose">
@@ -651,6 +654,7 @@ const ACT = {
         stop_word: $("#e_stop").value,
         start_word: $("#e_start").value,
         followup_hours: +$("#e_followup").value || 0,
+        media_channel: $("#e_channel").value,
         reply_unread: $("#e_unread").checked,
         unread_hours: +$("#e_unread_h").value || 48,
       },
@@ -729,6 +733,11 @@ const ACT = {
     await api(`/api/admin/accounts/${el.dataset.id}`, "DELETE");
     toast("Аккаунт удалён");
     await loadMod();
+  },
+  async syncChannel() {
+    const r = await api(`/api/accounts/${editId}/media/sync`, "POST");
+    await load();
+    toast(`Из канала загружено заготовок: ${r.count}`);
   },
   async delMedia(el) {
     if (!(await ask("Удалить заготовку?"))) return;

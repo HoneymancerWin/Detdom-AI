@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS chat_activity(
 def init() -> None:
     db.conn.executescript(SCHEMA)
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    columns = {r["name"] for r in db.q("PRAGMA table_info(media)")}
+    if "source" not in columns:  # заготовки из канала: ссылка на сообщение вместо файла
+        db.conn.execute("ALTER TABLE media ADD COLUMN source TEXT DEFAULT 'upload'")
+        db.conn.execute("ALTER TABLE media ADD COLUMN msg_id INTEGER DEFAULT 0")
 
 
 class MediaError(Exception):
@@ -74,7 +78,44 @@ async def save_upload(account_id: int, filename: str, data: bytes, purpose: str,
 
 
 def list_for(account_id: int) -> list[dict]:
-    return db.q("SELECT id, purpose, kind, topic FROM media WHERE account_id=? ORDER BY id", account_id)
+    return db.q("SELECT id, purpose, kind, topic, source FROM media WHERE account_id=? ORDER BY id", account_id)
+
+
+def parse_caption(caption: str) -> tuple[str, str] | None:
+    """Подпись в канале → (назначение, тема). Без подписи сообщение пропускаем."""
+    text = (caption or "").strip()
+    if not text:
+        return None
+    if text.lower().startswith("#напоминание"):
+        return "followup", ""
+    return "topic", re.sub(r"^#\S+\s*", "", text)[:300]
+
+
+def sync_channel(account_id: int, items: list[dict]) -> int:
+    """items: [{msg_id, kind, purpose, topic}] из канала. Id заготовок сохраняются, чтобы не сбилось «уже отправляли»."""
+    existing = {r["msg_id"]: r["id"] for r in db.q("SELECT id, msg_id FROM media WHERE account_id=? AND source='channel'",
+                                                   account_id)}
+    seen = set()
+    for it in items:
+        seen.add(it["msg_id"])
+        if it["msg_id"] in existing:
+            db.ex("UPDATE media SET purpose=?, kind=?, topic=? WHERE id=?", it["purpose"], it["kind"], it["topic"],
+                  existing[it["msg_id"]])
+        else:
+            db.ex("INSERT INTO media(account_id, purpose, kind, topic, path, created_at, source, msg_id) "
+                  "VALUES (?, ?, ?, ?, '', ?, 'channel', ?)", account_id, it["purpose"], it["kind"], it["topic"],
+                  services.now(), it["msg_id"])
+    for msg_id, mid in existing.items():
+        if msg_id not in seen:
+            db.ex("DELETE FROM media WHERE id=?", mid)
+            db.ex("DELETE FROM media_sent WHERE media_id=?", mid)
+    return len(items)
+
+
+def clear_channel(account_id: int) -> None:
+    for r in db.q("SELECT id FROM media WHERE account_id=? AND source='channel'", account_id):
+        db.ex("DELETE FROM media_sent WHERE media_id=?", r["id"])
+    db.ex("DELETE FROM media WHERE account_id=? AND source='channel'", account_id)
 
 
 def delete(account_id: int, media_id: int) -> bool:
