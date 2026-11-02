@@ -469,7 +469,8 @@ class AccountRunner:
         history: list[dict] = []
         sent_media = media.remembered(self.id, chat_id)
         for m in reversed(await self.client.get_messages(chat_id, limit=HISTORY_LIMIT)):
-            text = f"[отправлено твоё голосовое: «{sent_media[m.id]}»]" if m.out and m.id in sent_media else describe(m)
+            text = (f"[отправлено твоё голосовое — ответ на: «{sent_media[m.id]}»]" if m.out and m.id in sent_media
+                    else describe(m))
             if not text:
                 continue
             role = "assistant" if m.out else "user"

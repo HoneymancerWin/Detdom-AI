@@ -302,14 +302,14 @@ function editorView() {
       <p class="muted">Нейросеть сама поймёт, что вопрос по теме, и отправит заготовку — в каждый чат один раз. Голосовые лучше загружать в формате .ogg, .mp3 или .m4a.</p>
       <label>Канал с заготовками (необязательно)</label>
       <div class="inline"><input id="e_channel" placeholder="@my_voices или ссылка-приглашение" value="${esc(st.media_channel)}"><button class="small secondary" style="flex:none" data-act="syncChannel">Обновить</button></div>
-      <p class="muted">Загрузите в канал голосовые и в подписи к каждому напишите тему (например: что делаю, чем занята). Для голосового-напоминания подпись <b>#напоминание</b>. Аккаунт должен состоять в канале. Список обновляется сам каждые 15 минут; после изменения канала нажмите «Сохранить», затем «Обновить».</p>
+      <p class="muted">Загрузите в канал голосовые и в подписи к каждому напишите, на какие сообщения собеседника оно отвечает (например: что делаешь, чем занята, чем маешься). Для голосового-напоминания подпись <b>#напоминание</b>. Аккаунт должен состоять в канале. Список обновляется сам каждые 15 минут; после изменения канала нажмите «Сохранить», затем «Обновить».</p>
       ${a.media.length ? a.media.map(mediaRow).join("") : '<p class="muted">Пока нет заготовок.</p>'}
       <label>Новая заготовка</label>
       <select id="m_purpose">
         <option value="topic">Ответ на вопросы по теме</option>
         <option value="followup">Напоминание, если человек молчит</option>
       </select>
-      <input id="m_topic" placeholder="Тема, например: что делаю, чем занята" style="margin-top:8px">
+      <input id="m_topic" placeholder="На что отвечает, например: что делаешь, чем занята" style="margin-top:8px">
       <label class="file" style="margin-top:8px">Загрузить файл<input type="file" data-media="${a.id}" accept="audio/*,image/*,.ogg,.opus,.mp3,.m4a,.wav,.pdf"></label>
 
       <h3>Напоминание о себе</h3>
