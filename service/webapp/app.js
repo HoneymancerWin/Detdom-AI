@@ -250,7 +250,7 @@ function editorView() {
   const a = S.accounts.find((x) => x.id === editId);
   if (!a) { editId = null; return accountsView(); }
   const st = { working_hours: [9, 23], timezone: "Europe/Moscow", reply_to_contacts: false, pause_on_manual: true,
-    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", followup_hours: 0, media_channel: "", ...a.settings };
+    reply_delay: [0, 0], max_reply_chars: 0, reply_unread: true, unread_hours: 48, manual_pause_minutes: 30, stop_word: "мол", start_word: "ббб", followup_hours: 0, followup_window: [10, 22], media_channel: "", ...a.settings };
   const kindName = { voice: "🎤 голосовое", photo: "🖼 фото", file: "📎 файл" };
   const mediaRow = (m) => `<div class="media-row"><div><b>${kindName[m.kind]}${m.source === "channel" ? " · из канала" : ""}</b><div class="muted">${m.purpose === "followup" ? "напоминание, если молчит" : esc(m.topic)}</div></div>
     ${m.source === "channel" ? "" : `<button class="small danger" data-act="delMedia" data-id="${m.id}">✕</button>`}</div>`;
@@ -315,7 +315,11 @@ function editorView() {
       <h3>Напоминание о себе</h3>
       <label>Если человек молчит после ответа (часов, 0 — выключено)</label>
       <input id="e_followup" type="number" min="0" max="168" step="0.5" value="${st.followup_hours}">
-      <p class="muted">Отправляется один раз, пока человек снова не напишет. Если загружено голосовое-напоминание — отправит его, иначе напишет коротко текстом.</p>
+      <div class="inline">
+        <div><label>Напоминать с (час)</label><input id="e_fw1" type="number" min="0" max="23" value="${st.followup_window[0]}"></div>
+        <div><label>до (час)</label><input id="e_fw2" type="number" min="1" max="24" value="${st.followup_window[1]}"></div>
+      </div>
+      <p class="muted">Отправляется один раз, пока человек снова не напишет, и только в эти часы — ночью не беспокоит, напомнит утром. Если загружено голосовое-напоминание — отправит его, иначе напишет коротко текстом.</p>
 
       <div class="btns"><button data-act="save">Сохранить</button></div>
       <button class="danger" style="margin-top:8px" data-act="remove">Отключить и удалить аккаунт</button>
@@ -654,6 +658,7 @@ const ACT = {
         stop_word: $("#e_stop").value,
         start_word: $("#e_start").value,
         followup_hours: +$("#e_followup").value || 0,
+        followup_window: [+$("#e_fw1").value || 0, +$("#e_fw2").value || 24],
         media_channel: $("#e_channel").value,
         reply_unread: $("#e_unread").checked,
         unread_hours: +$("#e_unread_h").value || 48,

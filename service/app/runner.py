@@ -30,7 +30,7 @@ DEFAULT_ACCOUNT_SETTINGS = {"working_hours": [9, 23], "timezone": "Europe/Moscow
                             "reply_to_contacts": False, "pause_on_manual": True,
                             "reply_delay": [0, 0], "max_reply_chars": 0,
                             "reply_unread": True, "unread_hours": 48, "manual_pause_minutes": 30,
-                            "stop_word": "мол", "start_word": "ббб", "followup_hours": 0,
+                            "stop_word": "мол", "start_word": "ббб", "followup_hours": 0, "followup_window": [10, 22],
                             "media_channel": ""}
 HISTORY_LIMIT = 20
 TYPING_CPS = 7
@@ -442,9 +442,11 @@ class AccountRunner:
                 if hours <= 0 or not services.sub_active(services.get_user(self.user_id)):
                     continue
                 tz = ZoneInfo(settings["timezone"])
-                start, end = settings["working_hours"]
                 hour = datetime.now(tz).hour
-                if (start, end) != (0, 24) and not (start <= hour < end if start < end else (hour >= start or hour < end)):
+                # напоминание — только в рабочие часы И в часы для напоминаний (по умолчанию 10–22, не ночью)
+                if not all(start <= hour < end if start < end else (hour >= start or hour < end)
+                           for start, end in (settings["working_hours"], settings["followup_window"])
+                           if (start, end) != (0, 24)):
                     continue
                 for chat_id in media.followups_due(self.id, hours):
                     if get_chat_status(self.id, chat_id) == "active":

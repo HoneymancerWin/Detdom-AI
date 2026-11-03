@@ -232,6 +232,9 @@ def clean_settings(raw: dict) -> dict:
     if "media_channel" in raw:
         ch = str(raw["media_channel"] or "").strip().replace("https://t.me/", "").replace("http://t.me/", "")
         out["media_channel"] = ("@" + ch.lstrip("@")) if ch and not ch.startswith("+") else (("https://t.me/" + ch) if ch else "")
+    window = raw.get("followup_window")
+    if isinstance(window, list) and len(window) == 2:
+        out["followup_window"] = [min(max(int(window[0]), 0), 23), min(max(int(window[1]), 1), 24)]
     if "followup_hours" in raw:
         out["followup_hours"] = min(max(float(raw["followup_hours"] or 0), 0), 24 * 7)
     if "manual_pause_minutes" in raw:
