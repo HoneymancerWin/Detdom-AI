@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 
 from openai import AsyncOpenAI
 
@@ -26,13 +27,20 @@ async def generate(system: str, history: list[dict], temperature: float = 0.8, m
     return None
 
 
+_stt_paused_until = 0.0
+
+
 async def transcribe(data: bytes, filename: str) -> str | None:
-    """Голосовое → текст. None, если распознавание выключено или не удалось."""
-    if not STT_MODEL or not data:
+    """Голосовое → текст. None, если распознавание выключено или не удалось.
+    После ошибки делаем паузу 15 минут, чтобы не слать платные запросы впустую."""
+    global _stt_paused_until
+    if not STT_MODEL or not data or time.time() < _stt_paused_until:
         return None
     try:
         r = await client.audio.transcriptions.create(model=STT_MODEL, file=(filename, data), language="ru")
         return (r.text or "").strip() or None
     except Exception as e:
-        log.warning("Не удалось распознать голосовое: %s", e)
+        body = getattr(getattr(e, "response", None), "text", "") or ""
+        log.warning("Не удалось распознать голосовое (модель %s): %s %s — пауза 15 минут", STT_MODEL, e, body[:300])
+        _stt_paused_until = time.time() + 900
         return None
