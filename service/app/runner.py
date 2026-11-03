@@ -16,8 +16,8 @@ from telethon.tl.types import User
 
 from . import db, media, reports, services
 from .bot import notify
-from .config import API_HASH, API_ID, LLM_REASONING_EFFORT
-from .llm import generate
+from .config import API_HASH, API_ID, LLM_REASONING_EFFORT, STT_MAX_SECONDS, STT_MODEL
+from .llm import generate, transcribe
 from .security import decrypt
 
 log = logging.getLogger("runner")
@@ -466,12 +466,42 @@ class AccountRunner:
         services.spend_reply(self.user_id)
         log.info("Аккаунт %s, чат %s: отправлено напоминание", self.id, chat_id)
 
+    async def voice_text(self, m) -> str | None:
+        """Текст голосового или кружка. Распознаём один раз: одинаковые файлы (заготовки) — общий кеш."""
+        if not STT_MODEL:
+            return None
+        doc = getattr(m, "document", None)
+        key = f"doc:{doc.id}" if doc else f"msg:{self.id}:{m.chat_id}:{m.id}"
+        cached = media.get_transcript(key)
+        if cached is not None:
+            return cached or None
+        duration = getattr(getattr(m, "file", None), "duration", None) or 0
+        if duration > STT_MAX_SECONDS:
+            return None
+        try:
+            data = await self.client.download_media(m, file=bytes)
+        except Exception as e:
+            log.warning("Аккаунт %s: не удалось скачать голосовое: %s", self.id, e)
+            return None
+        text = await transcribe(data, "voice.ogg" if m.voice else "video.mp4")
+        if text is not None:
+            media.save_transcript(key, text)
+        return text
+
     async def load_history(self, chat_id: int) -> list[dict]:
         history: list[dict] = []
         sent_media = media.remembered(self.id, chat_id)
         for m in reversed(await self.client.get_messages(chat_id, limit=HISTORY_LIMIT)):
-            text = (f"[отправлено твоё голосовое — ответ на: «{sent_media[m.id]}»]" if m.out and m.id in sent_media
-                    else describe(m))
+            heard = await self.voice_text(m) if (m.voice or m.video_note) else None
+            if heard:
+                kind = "голосовое" if m.voice else "кружок"
+                text = f"[твоё {kind}: «{heard}»]" if m.out else f"[{kind}: «{heard}»]"
+                if m.message:
+                    text += " " + m.message
+            elif m.out and m.id in sent_media:
+                text = f"[отправлено твоё голосовое — ответ на: «{sent_media[m.id]}»]"
+            else:
+                text = describe(m)
             if not text:
                 continue
             role = "assistant" if m.out else "user"

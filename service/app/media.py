@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS media_sent(
   account_id INTEGER, chat_id INTEGER, media_id INTEGER, PRIMARY KEY(account_id, chat_id, media_id));
 CREATE TABLE IF NOT EXISTS media_msgs(
   account_id INTEGER, chat_id INTEGER, msg_id INTEGER, text TEXT, PRIMARY KEY(account_id, chat_id, msg_id));
+CREATE TABLE IF NOT EXISTS transcripts(key TEXT PRIMARY KEY, text TEXT);
 CREATE TABLE IF NOT EXISTS chat_activity(
   account_id INTEGER, chat_id INTEGER, last_in INTEGER DEFAULT 0, last_out INTEGER DEFAULT 0,
   followup_done INTEGER DEFAULT 0, PRIMARY KEY(account_id, chat_id));
@@ -203,6 +204,15 @@ def parse_choice(text: str | None, items: list[dict]) -> dict | None:
         return None
     key = _same_topic(chosen["topic"])
     return random.choice([m for m in items if _same_topic(m["topic"]) == key])
+
+
+def get_transcript(key: str) -> str | None:
+    row = db.q1("SELECT text FROM transcripts WHERE key=?", key)
+    return row["text"] if row else None
+
+
+def save_transcript(key: str, text: str) -> None:
+    db.ex("INSERT OR REPLACE INTO transcripts VALUES (?, ?)", key, text)
 
 
 def remember_message(account_id: int, chat_id: int, msg_id: int, text: str) -> None:
