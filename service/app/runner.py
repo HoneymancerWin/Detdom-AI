@@ -98,6 +98,10 @@ def describe(msg) -> str:
     return " ".join(parts)
 
 
+def is_voice_only(msg) -> bool:
+    return bool((msg.voice or msg.video_note) and not (msg.message or "").strip())
+
+
 def clean_answer(text: str, persona_name: str, max_chars: int) -> str:
     """Убирает «Имя:» и кавычки, которыми маленькие модели обрамляют реплику, и обрезает длинный ответ."""
     text = text.strip()
@@ -254,6 +258,8 @@ class AccountRunner:
         asyncio.create_task(self.handle(chat_id, v, message, delay))
 
     async def on_incoming(self, event) -> None:
+        if is_voice_only(event.message) and not STT_MODEL:
+            return  # голосовые и кружки без текста не слушаем — просто не отвечаем на них
         if await self.should_answer(self.account(), await event.get_sender(), event.chat_id):
             media.touch_in(self.id, event.chat_id)
             self.schedule(event.chat_id, event.message)
@@ -271,6 +277,8 @@ class AccountRunner:
                 msg = dialog.message
                 unread = dialog.unread_count or getattr(dialog.dialog, "unread_mark", False)
                 if not dialog.is_user or not unread or not msg or msg.out or msg.date < since:
+                    continue
+                if is_voice_only(msg) and not STT_MODEL:
                     continue
                 if await self.should_answer(acc, dialog.entity, dialog.id):
                     pending.append((dialog.id, msg))

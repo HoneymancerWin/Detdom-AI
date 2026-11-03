@@ -28,8 +28,8 @@ LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "nousresearch/hermes-4-70b")
 # Для моделей с «размышлением» (например Gemini 2.5): none — отвечать сразу, без долгих раздумий
 LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "").strip()
-# Распознавание голосовых (OpenAI-совместимое API, тот же ключ). Пусто или off — не распознавать
-STT_MODEL = os.environ.get("STT_MODEL", "whisper-1").strip()
+# Распознавание голосовых (OpenAI-совместимое API, тот же ключ), например whisper-1. По умолчанию выключено
+STT_MODEL = os.environ.get("STT_MODEL", "").strip()
 if STT_MODEL.lower() in ("off", "0", "none"):
     STT_MODEL = ""
 STT_MAX_SECONDS = int(os.environ.get("STT_MAX_SECONDS", "180"))
